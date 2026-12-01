@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdirSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const { mkdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { Client } = require("pg");
 const { chromium } = require("playwright");
@@ -8,15 +9,19 @@ const { chromium } = require("playwright");
 const origin = process.env.BETTER_AUTH_URL;
 const database = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
 const fixture = process.env.FOLD_PROVIDER_FIXTURE_DIR;
+const providerContainer = process.env.FOLD_PROVIDER_CONTAINER;
 assert.equal(process.env.DATABASE_URL, database);
 for (const value of [origin, database]) assert.ok(["127.0.0.1", "localhost"].includes(new URL(value).hostname));
 assert.ok(fixture);
+assert.ok(providerContainer);
 
 const control = { mail: "ok", sheets: "ok", proofs: {} };
 function saveControls() {
-  const path = join(fixture, "controls.json");
-  writeFileSync(path + ".next", JSON.stringify(control), { mode: 0o644 });
-  renameSync(path + ".next", path);
+  // Update the fixture from the provider's filesystem namespace, then continue.
+  execFileSync("docker", ["exec", "-i", providerContainer, "node", "-e",
+    "const fs = require('node:fs'); const path = '/fold-provider-test/controls.json'; " +
+    "fs.writeFileSync(path + '.next', fs.readFileSync(0), { mode: 0o644 }); fs.renameSync(path + '.next', path);"],
+  { input: JSON.stringify(control) });
 }
 const events = () => readFileSync(join(fixture, "events.ndjson"), "utf8").split("\n").filter(Boolean).map(JSON.parse);
 
@@ -127,7 +132,10 @@ async function main() {
     assert.equal(events().filter(event => event.type === "sheet-created").length, 0);
     control.proofs[file] = proof;
     saveControls();
-    await page.getByRole("button", { name: "Verify and connect" }).press("Enter");
+    // The error is visible before the settings refresh re-enables the form.
+    const connectedResponse = page.waitForResponse(response => response.url().endsWith(settingsPath) && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Verify and connect", disabled: false }).press("Enter");
+    await json(await connectedResponse);
     await page.getByRole("status", { name: "Sheets status" }).getByText("Connected", { exact: true }).waitFor();
     const copy = await json(await other.request.post("/api/forms", { data: {} }), 201);
     const copyPath = `/api/forms/${copy.id}`;
