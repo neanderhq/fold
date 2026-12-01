@@ -4,12 +4,12 @@ import { getDb } from "./db";
 import { HttpError, json, readJson } from "./http";
 import { forms, responseDeliveries, responseSettings } from "./schema";
 import { alertConfiguration, alertsEnabled, changeAlerts } from "./response-alerts";
-import { mappingIssue, sheetsUnavailable } from "./google-sheets";
+import { changeSheets, mappingIssue, publishedFields, sheetsUnavailable, type SheetsAccess } from "./google-sheets";
 import { cancelDeliveries, dispatchDelivery, recentDeliveries } from "./response-delivery";
 
 type Owner = { id: string; email: string; emailVerified: boolean };
 
-export async function deliverySettingsApi(request: Request, owner: Owner, workspaceId: string, formId: string) {
+export async function deliverySettingsApi(request: Request, owner: Owner, workspaceId: string, formId: string, sheetsAccess: SheetsAccess | null) {
   const db = getDb();
   const owned = and(eq(forms.id, formId), eq(forms.workspaceId, workspaceId));
   if (request.method === "GET") {
@@ -25,6 +25,9 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
       enabled: alertsEnabled(settings, address),
       awaitingCode: settings.challenge?.address === address && settings.challenge.expiresAt > Date.now(),
     }, sheets: {
+      shareWith: sheetsAccess?.shareWith ?? null,
+      code: sheetsAccess && sheets?.setup && sheets.setup.expiresAt > Date.now() ? sheets.setup.code : null,
+      publishedFields: sheetsAccess ? publishedFields(form.isPublished ? form.published : null) : [],
       connection: sheets?.connection ?? null,
       mappingIssue: sheets?.connection ? mappingIssue(sheets.connection, form.published) : null,
     }, recent: await recentDeliveries(formId) });
@@ -41,8 +44,8 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
     const [delivery] = await db.select({ responseId: responseDeliveries.responseId }).from(responseDeliveries)
       .where(and(eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.formId, formId), eq(responseDeliveries.kind, kind)));
     if (!delivery) throw new HttpError(404, "Delivery not found.");
-    if (kind === "sheets") throw new HttpError(409, sheetsUnavailable);
-    const status = await dispatchDelivery(formId, responseId, kind);
+    if (kind === "sheets" && !sheetsAccess) throw new HttpError(409, sheetsUnavailable);
+    const status = await dispatchDelivery(formId, responseId, kind, sheetsAccess);
     if (!status) throw new HttpError(409, "This delivery cannot be retried. Refresh its current status.");
     return json({ status });
   }
@@ -53,15 +56,15 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
     if (!form) throw new HttpError(404, "Form not found.");
     const [row] = await tx.select().from(responseSettings).where(eq(responseSettings.formId, formId));
     const alert = isAlert ? await changeAlerts(tx, form, row?.alert ?? {}, owner, action, body.code) : null;
-    if (!isAlert && action !== "sheets-disconnect") throw new HttpError(409, sheetsUnavailable);
-    const setting = alert ? { alert: alert.settings } : { sheets: {} };
+    const sheets = isAlert ? null : await changeSheets(row?.sheets ?? {}, form.isPublished ? form.published : null, body, sheetsAccess);
+    const setting = alert ? { alert: alert.settings } : { sheets: sheets!.settings };
     await tx.insert(responseSettings).values({ formId, ...setting }).onConflictDoUpdate({
       target: responseSettings.formId, set: setting,
     });
     const recipientChanged = alert && row?.alert.address && alert.settings.address !== row.alert.address;
     if (action === "alert-disable" || recipientChanged) await cancelDeliveries(tx, formId, "alert");
     if (action === "sheets-disconnect") await cancelDeliveries(tx, formId, "sheets");
-    return alert?.error;
+    return alert?.error ?? sheets?.error;
   });
   if (failure) throw failure;
   return json({ success: true });

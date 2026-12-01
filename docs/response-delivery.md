@@ -17,3 +17,11 @@ Sheets authorization for Fold. Previous mappings and delivery history remain
 visible. Disconnecting removes the mapping and cancels outstanding writes,
 while preserving existing Google rows and all Fold responses. Use CSV export
 from Responses when a spreadsheet is needed.
+
+Fold retains the connection proof, field mapping, atomic write and retry logic.
+The authorization boundary accepts a Google grant from trusted runtime code.
+The Neander runtime currently supplies no grant, so setup and writes are paused.
+The production test suite verifies the paused build and exercises the retained
+logic separately with a fictional grant and disposable PostgreSQL. Bringing
+an existing mapping back online requires verifying its destination with the
+authorized Neander identity.

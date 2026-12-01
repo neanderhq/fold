@@ -1,7 +1,10 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { parseAnswers } from "../lib/form-schema";
 import type { DeliveryKind, DeliveryStatus } from "../lib/response-delivery";
 import { getDb, type FoldTransaction } from "./db";
-import { forms, responseDeliveries, responseSettings, user, workspaces } from "./schema";
+import { forms, responseDeliveries, responses, responseSettings, user, workspaces } from "./schema";
+import { mappingIssue, syncResponse, type SheetsAccess } from "./google-sheets";
+import { HttpError } from "./http";
 import { alertsEnabled, sendResponseAlert } from "./response-alerts";
 
 async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
@@ -10,11 +13,20 @@ async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
   return owner?.email ?? "";
 }
 
-export async function queueResponseDeliveries(db: FoldTransaction, form: typeof forms.$inferSelect, responseId: string) {
-  const [settings] = await db.select().from(responseSettings).where(eq(responseSettings.formId, form.id));
-  if (!settings || !alertsEnabled(settings.alert, await currentOwnerEmail(db, form.workspaceId))) return [];
-  await db.insert(responseDeliveries).values({ responseId, formId: form.id, kind: "alert" });
-  return ["alert"] as const;
+export async function recordPublicResponse(formId: string, suppliedAnswers: unknown, sheetsAccess: SheetsAccess | null) {
+  return getDb().transaction(async db => {
+    const [form] = await db.select().from(forms)
+      .where(and(eq(forms.id, formId), eq(forms.isPublished, true), eq(forms.archived, false))).for("update");
+    if (!form?.published) throw new HttpError(404, "This form is not accepting responses.");
+    const answers = parseAnswers(suppliedAnswers, form.published);
+    const [response] = await db.insert(responses).values({ formId, answers, schemaSnapshot: form.published }).returning({ id: responses.id });
+    const [settings] = await db.select().from(responseSettings).where(eq(responseSettings.formId, formId));
+    const kinds: DeliveryKind[] = [];
+    if (settings?.alert.enabled && alertsEnabled(settings.alert, await currentOwnerEmail(db, form.workspaceId))) kinds.push("alert");
+    if (sheetsAccess && settings?.sheets.connection) kinds.push("sheets");
+    if (kinds.length) await db.insert(responseDeliveries).values(kinds.map(kind => ({ formId, responseId: response.id, kind })));
+    return { responseId: response.id, kinds };
+  });
 }
 
 export function cancelDeliveries(db: FoldTransaction, formId: string, kind: DeliveryKind) {
@@ -33,8 +45,34 @@ export function recentDeliveries(formId: string) {
 
 const uncertain = "Mail acceptance is unconfirmed. Check the inbox. Fold won’t resend this alert automatically.";
 
-export async function dispatchDelivery(formId: string, responseId: string, kind: DeliveryKind): Promise<DeliveryStatus | null> {
-  if (kind !== "alert") return null;
+async function dispatchSheet(formId: string, responseId: string, access: SheetsAccess) {
+  return getDb().transaction(async db => {
+    // Serialize writes with disconnect/retry. The spreadsheet's marker also
+    // makes retry safe if a committed provider write loses its acknowledgment.
+    const [settings] = await db.select().from(responseSettings).where(eq(responseSettings.formId, formId)).for("update");
+    const [form] = await db.select({ published: forms.published }).from(forms).where(eq(forms.id, formId));
+    const record = and(eq(responseDeliveries.formId, formId), eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, "sheets"));
+    const [row] = await db.select({ response: responses, status: responseDeliveries.status }).from(responseDeliveries)
+      .innerJoin(responses, eq(responses.id, responseDeliveries.responseId)).where(record);
+    if (!form || !row || (row.status !== "pending" && row.status !== "failed")) return null;
+    const connection = settings?.sheets.connection;
+    if (!connection) {
+      await cancelDeliveries(db, formId, "sheets");
+      return "cancelled" as const;
+    }
+    let detail = mappingIssue(connection, form.published);
+    if (!detail && mappingIssue(connection, row.response.schemaSnapshot)) {
+      detail = "This response was collected while the selected columns were unavailable. Its answers remain in Fold.";
+    }
+    if (!detail) detail = await syncResponse(access, connection, row.response);
+    const status = detail ? "failed" : "delivered";
+    await db.update(responseDeliveries).set({ detail, status, updatedAt: new Date() }).where(record);
+    return status;
+  });
+}
+
+export async function dispatchDelivery(formId: string, responseId: string, kind: DeliveryKind, sheetsAccess: SheetsAccess | null): Promise<DeliveryStatus | null> {
+  if (kind === "sheets") return sheetsAccess ? dispatchSheet(formId, responseId, sheetsAccess) : null;
   const db = getDb(), record = and(eq(responseDeliveries.formId, formId),
     eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, kind));
   const recipient = await db.transaction(async tx => {

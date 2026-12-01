@@ -39,6 +39,9 @@ export type SheetsSettings = {
 };
 
 export type SheetsView = {
+  shareWith: string | null;
+  code: string | null;
+  publishedFields: SheetsField[];
   connection: SheetsConnection | null;
   mappingIssue: string | null;
 };

@@ -147,6 +147,8 @@ async function main() {
       assert.deepEqual((await json(await check.request.get(privatePath + "/responses/" + answer.id))).answers, answer.answers);
       const settings = await json(await check.request.get(privatePath + "/integrations"));
       assert.deepEqual(settings.sheets.connection, sheet.connection);
+      assert.equal(settings.sheets.shareWith, null);
+      assert.equal(settings.sheets.code, null);
       assert.equal(settings.recent.find(row => row.kind === "alert").status, "uncertain");
       const action = data => check.request.post(privatePath + "/integrations", { headers: { origin: origin.origin }, data });
       const screenshots = process.env.FOLD_CAPTURE_DIRECTORY;
@@ -202,6 +204,7 @@ async function main() {
     await run(process.execPath, ["scripts/test-foundation.mjs", `--origin=${origin.origin}`], { env });
     await run(process.execPath, ["scripts/test-builder.mjs", `--origin=${origin.origin}`], { env });
     await run(process.execPath, ["scripts/test-managed-account.mjs"], { env });
+    await run(process.execPath, ["scripts/test-sheets.mjs"], { env });
     for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional", "delivery"]) {
       await run(process.execPath, [`scripts/test-${suite}-browser.cjs`], { env });
     }

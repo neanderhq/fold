@@ -83,17 +83,18 @@ export function DeliverySettings({ id }: { id: string }) {
       </div>
       <div className="min-w-0 space-y-6">
         <SheetsSettings settings={settings.sheets} busy={busy} onAction={perform} />
-        <DeliveryActivity id={id} items={settings.recent.filter(row => row.kind === "sheets")} kind="sheets" busy={busy} onAction={perform} />
+        <DeliveryActivity id={id} items={settings.recent.filter(row => row.kind === "sheets")} kind="sheets" paused={!settings.sheets.shareWith} busy={busy} onAction={perform} />
       </div>
 
     </div>}
   </OwnerShell>;
 }
 
-export function DeliveryActivity({ id, items, kind, busy, onAction }: {
+export function DeliveryActivity({ id, items, kind, paused = false, busy, onAction }: {
   id: string;
   items: DeliveryRow[];
   kind: DeliveryKind;
+  paused?: boolean;
   busy: boolean;
   onAction: (body?: Record<string, unknown>) => Promise<void>;
 }) {
@@ -104,12 +105,12 @@ export function DeliveryActivity({ id, items, kind, busy, onAction }: {
       {items.length === 0 ? <p className="text-muted-foreground">No delivery attempts yet.</p>
         : <ul className="divide-y">{items.map(item => <li key={item.responseId} className="flex flex-wrap items-start justify-between gap-3 py-3">
           <div className="min-w-0 space-y-1">
-            <p className="font-medium">{item.status === "delivered" ? kind === "alert" ? "Accepted by mail provider" : "Synced" : item.status === "failed" ? "Delivery failed" : item.status === "cancelled" ? "Cancelled" : item.status === "uncertain" ? "Send unconfirmed" : kind === "sheets" ? "Paused" : "Pending"}</p>
+            <p className="font-medium">{item.status === "delivered" ? kind === "alert" ? "Accepted by mail provider" : "Synced" : item.status === "failed" ? "Delivery failed" : item.status === "cancelled" ? "Cancelled" : item.status === "uncertain" ? "Send unconfirmed" : paused ? "Paused" : "Pending"}</p>
             {item.detail && <p className="break-words text-muted-foreground">{item.detail}</p>}
             <Link className="text-primary underline" href={`/forms/${id}/responses?response=${item.responseId}`}>Open response</Link>
             <p className="text-xs text-muted-foreground">{new Date(item.updatedAt).toLocaleString()}</p>
           </div>
-          {kind === "alert" && (item.status === "pending" || item.status === "failed") &&
+          {!paused && (item.status === "pending" || item.status === "failed") &&
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void onAction({ action: "retry", responseId: item.responseId, kind })}>Retry delivery</Button>}
         </li>)}</ul>}
     </CardContent>
