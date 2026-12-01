@@ -17,26 +17,19 @@ class DeploymentExamplesTests(unittest.TestCase):
         self.assertEqual(metadata['migration'], 'nextjs-drizzle')
         self.assertEqual(metadata['ingress']['root_probe'], '/api/health')
         requirements = {item['name']: item for item in metadata['environment']}
-        foundation = {'DATABASE_URL', 'BETTER_AUTH_URL', 'BETTER_AUTH_SECRET', 'DEMO_PASSWORD'}
-        recovery = {'PASSWORD_RESET_ENABLED', 'PASSWORD_RESET_DELIVERY_MODE',
-                    'PASSWORD_RESET_FROM', 'PASSWORD_RESET_PREVIEW_RECIPIENT',
-                    'PASSWORD_RESET_SENDER_VERIFIED', 'RESEND_API_KEY'}
-        delivery = {'RESPONSE_ALERT_FROM', 'RESPONSE_ALERT_SENDER_VERIFIED',
-                    'GOOGLE_SHEETS_SERVICE_EMAIL', 'GOOGLE_SHEETS_SERVICE_KEY'}
-        self.assertEqual(set(requirements), foundation | recovery | delivery)
+        self.assertEqual(metadata['contract_version'], 2)
+        self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email']})
+        self.assertEqual(set(requirements), {'DATABASE_URL', 'FOLD_APP_URL', 'FOLD_APP_SECRET', 'DEMO_PASSWORD'})
         self.assertEqual(requirements['DATABASE_URL']['provider'], 'Neon')
-        self.assertEqual(requirements['BETTER_AUTH_URL']['binding'], 'public_origin')
-        self.assertEqual(requirements['BETTER_AUTH_URL']['provider'], 'Neander')
-        secret = requirements['BETTER_AUTH_SECRET']
-        self.assertIsNone(secret['provider'])
-        self.assertEqual(secret['source'], 'generated')
-        self.assertEqual(secret['generator'], 'opaque-random')
-        for name, item in requirements.items():
+        self.assertEqual(requirements['FOLD_APP_URL']['binding'], 'public_origin')
+        self.assertEqual(requirements['FOLD_APP_URL']['provider'], 'Neander')
+        for name in ('FOLD_APP_SECRET', 'DEMO_PASSWORD'):
+            self.assertIsNone(requirements[name]['provider'])
+            self.assertEqual(requirements[name]['source'], 'generated')
+            self.assertEqual(requirements[name]['generator'], 'opaque-random')
+        for item in requirements.values():
             self.assertEqual(item['service'], 'web')
-            self.assertIs(item['required'], name in foundation)
-            if name in recovery | delivery:
-                self.assertEqual(item['source'], 'user')
-                self.assertIsNone(item['provider'])
+            self.assertIs(item['required'], True)
 
     def test_database_and_auth_recipes_declare_complete_requirements(self):
         examples = list((ROOT / '.neander/blocks').glob('*/.neander/compose.yaml.example'))

@@ -7,7 +7,7 @@ Drizzle owns application queries and versioned PostgreSQL migrations.
 The production build is a standalone Node.js container. `.neander/compose.yaml`
 is the publishing recipe, with managed database/origin bindings and generated
 runtime secrets. Builds and `/api/health` work without database credentials.
-Migrations run separately, and optional Resend delivery is disabled by default.
+Migrations run separately. Fold uses the project-managed Identity Platform and SES runtime bindings.
 
 Private APIs authorize session and workspace ownership on the server. Mutations
 also require the configured exact Origin. Public form endpoints use the saved

@@ -1,78 +1,104 @@
-import { betterAuth } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
-import { drizzleAdapter } from "@better-auth/drizzle-adapter";
-import { eq } from "drizzle-orm";
-import { after } from "next/server.js";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { verifyPassword } from "better-auth/crypto";
+import { and, eq, gt, isNull } from "drizzle-orm";
+import { NextResponse } from "next/server.js";
 import { getDb } from "./db";
-import { ensureWorkspace } from "./workspace";
 import { resolveAuthBaseURL } from "./auth-base-url";
-import { verification } from "./auth-schema";
-import { createResetSender, recoveryConfiguration, RESET_LIFETIME_SECONDS, type ResetDelivery } from "./password-recovery";
-import { recoveryRateStorage } from "./recovery-rate-limit";
+import { account, session, user, workspaces } from "./schema";
+import { HttpError } from "./http";
+import { identityRequest, tenantAuth } from "./managed-identity";
 
-function required(name: string) {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is required`);
-  return value;
+const sessionLifetime = 7 * 24 * 60 * 60;
+const cookieName = "fold.session";
+const digest = (token: string) => createHash("sha256").update(token).digest("hex");
+
+function cookieToken(headers: Headers) {
+  const parts = (headers.get("cookie") ?? "").split(";").map(cookie => cookie.trim());
+  const match = parts.find(value => value.startsWith(cookieName + "="));
+  const token = match?.slice(cookieName.length + 1);
+  return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
 
-export function createAuth(
-  deliver: (message: ResetDelivery) => Promise<void> = createResetSender(),
-  schedule: (task: Promise<unknown>) => void = (task) => after(() => task),
-) {
-  const baseURL = resolveAuthBaseURL() || required("BETTER_AUTH_URL");
-  return betterAuth({
-    baseURL,
-    trustedOrigins: [new URL(baseURL).origin],
-    secret: required("BETTER_AUTH_SECRET"),
-    database: drizzleAdapter(getDb(), { provider: "pg" }),
-    emailAndPassword: {
-      enabled: true, minPasswordLength: 10, maxPasswordLength: 128,
-      resetPasswordTokenExpiresIn: RESET_LIFETIME_SECONDS,
-      revokeSessionsOnPasswordReset: true,
-      sendResetPassword: async ({ user, token }) => {
-        const url = new URL("/reset-password", baseURL);
-        url.hash = new URLSearchParams({ token }).toString();
-        try { await deliver({ email: user.email, url: url.href, token }); }
-        catch {
-          try { await getDb().delete(verification).where(eq(verification.identifier, `reset-password:${token}`)); }
-          catch {}
-        }
-      },
-    },
-    advanced: { backgroundTasks: { handler: schedule } },
-    rateLimit: {
-      enabled: true,
-      customStorage: recoveryRateStorage,
-      customRules: {
-        "/request-password-reset": { window: 60, max: 3 },
-        "/reset-password": { window: 60, max: 10 },
-        "/**": (_request, rule) => process.env.NODE_ENV === "production" ? rule : false,
-      },
-    },
-    hooks: { before: createAuthMiddleware(async (context) => {
-      if (context.path !== "/request-password-reset" && !context.path.startsWith("/reset-password")) return;
-      if ((context.path === "/request-password-reset" || context.path === "/reset-password") && context.headers?.get("origin") !== new URL(baseURL).origin) {
-        throw new APIError("FORBIDDEN", { message: "Invalid origin." });
-      }
-      if (!recoveryConfiguration().enabled) throw new APIError("SERVICE_UNAVAILABLE", { message: "Password recovery is currently unavailable." });
-      if (context.path === "/request-password-reset" && typeof context.body?.email === "string") {
-        const decision = await recoveryRateStorage.consume(`recovery-email:${context.body.email.trim().toLowerCase()}`, { window: 15 * 60, max: 3 });
-        if (!decision.allowed) throw new APIError("TOO_MANY_REQUESTS", { message: "Too many requests. Please try again later." });
-        context.body.redirectTo = `${new URL(baseURL).origin}/reset-password`;
-      }
-    }) },
-    account: { encryptOAuthTokens: true, accountLinking: { enabled: false } },
-    session: { expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24 },
-    databaseHooks: { user: { create: {
-      before: async (owner) => {
-        if (!owner.name.trim() || owner.name.length > 100) throw new APIError("BAD_REQUEST", { message: "Your name is required (maximum 100 characters)." });
-        return { data: { ...owner, name: owner.name.trim() } };
-      },
-      after: async (owner) => { await ensureWorkspace(owner.id); },
-    } } },
+function cookieOptions(maxAge: number) {
+  return { httpOnly: true, sameSite: "lax" as const, path: "/", maxAge,
+    secure: new URL(resolveAuthBaseURL()!).protocol === "https:" };
+}
+
+function ownerView(profile: typeof user.$inferSelect) {
+  const { id, name, email, emailVerified } = profile;
+  return { id, name, email, emailVerified };
+}
+
+export async function getSession(headers: Headers) {
+  const cookie = cookieToken(headers);
+  if (!cookie) return null;
+  const [row] = await getDb().select({ lease: session, profile: user }).from(session)
+    .innerJoin(user, eq(session.userId, user.id)).where(and(eq(session.id, digest(cookie)), gt(session.expiresAt, new Date())));
+  if (!row?.profile.nativeUid) return null;
+  try {
+    const identity = await tenantAuth().getUser(row.profile.nativeUid);
+    if (identity.disabled || identity.email?.toLowerCase() !== row.profile.email ||
+        row.lease.createdAt.getTime() < Date.parse(identity.tokensValidAfterTime ?? "")) return null;
+    return { session: row.lease, user: ownerView(row.profile) };
+  } catch (error) {
+    if ((error as { code?: string }).code === "auth/user-not-found") return null;
+    throw new HttpError(503, "Could not verify your managed session. Try again shortly.");
+  }
+}
+
+export async function signOut(headers: Headers) {
+  const token = cookieToken(headers);
+  if (token) await getDb().delete(session).where(eq(session.id, digest(token)));
+  const response = NextResponse.json({ success: true });
+  response.cookies.set(cookieName, "", cookieOptions(0));
+  return response;
+}
+
+export async function authenticate(email: string, password: string, name: string | null) {
+  const db = getDb();
+  const [prior] = await db.select().from(user).where(eq(user.email, email));
+  if (name && prior) throw new HttpError(400, "An account already exists. Log in instead.");
+  const native = tenantAuth();
+  const migrating = prior && !prior.nativeUid;
+  if (migrating) {
+    const [credential] = await db.select({ password: account.password }).from(account)
+      .where(and(eq(account.userId, prior.id), eq(account.providerId, "credential")));
+    if (!credential?.password || !await verifyPassword({ hash: credential.password, password })) throw new HttpError(401, "Email or password is incorrect.");
+  }
+  if (name || migrating) {
+    try { await native.createUser({ email, password, displayName: name ?? prior?.name }); }
+    catch (error) {
+      if ((error as { code?: string }).code !== "auth/email-already-exists") throw new HttpError(503, "Managed account setup could not complete. Try again shortly.");
+      if (name) throw new HttpError(400, "An account already exists. Log in instead.");
+    }
+  }
+  const tokens = await identityRequest("signInWithPassword", { email, password, returnSecureToken: true });
+  let identity;
+  try { identity = await native.verifyIdToken(tokens.idToken, true); }
+  catch { throw new HttpError(401, "Could not verify your managed login. Try again."); }
+  if (identity.email?.toLowerCase() !== email) throw new HttpError(401, "Managed login does not match this account.");
+  if (prior?.nativeUid && prior.nativeUid !== identity.uid) throw new HttpError(401, "Managed login does not match this account.");
+
+  const token = randomBytes(32).toString("base64url");
+  const id = digest(token);
+  const profile = await db.transaction(async tx => {
+    if (migrating) {
+      // Existing owner authority was proved before contacting the provider.
+      const [linked] = await tx.update(user).set({ nativeUid: identity.uid })
+        .where(and(eq(user.id, prior.id), eq(user.email, email), isNull(user.nativeUid))).returning();
+      if (linked) await tx.delete(account).where(and(eq(account.userId, prior.id), eq(account.providerId, "credential")));
+    } else if (!prior) {
+      await tx.insert(user).values({ id: randomUUID(), nativeUid: identity.uid, email,
+        name: name ?? identity.name ?? email.split("@")[0], emailVerified: false }).onConflictDoNothing();
+    }
+    const [owner] = await tx.select().from(user).where(and(eq(user.email, email), eq(user.nativeUid, identity.uid)));
+    if (!owner) throw new HttpError(401, "Managed login does not match this account.");
+    await tx.insert(workspaces).values({ ownerId: owner.id }).onConflictDoNothing({ target: workspaces.ownerId });
+    await tx.insert(session).values({ id, token: id, userId: owner.id,
+      createdAt: new Date(identity.auth_time * 1000), expiresAt: new Date(Date.now() + sessionLifetime * 1000), updatedAt: new Date() });
+    return owner;
   });
+  const response = NextResponse.json({ user: ownerView(profile) }, { headers: { "Cache-Control": "no-store" } });
+  response.cookies.set(cookieName, token, cookieOptions(sessionLifetime));
+  return response;
 }
-
-let auth: ReturnType<typeof createAuth> | undefined;
-export function getAuth() { return auth ??= createAuth(); }

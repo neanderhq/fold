@@ -4,7 +4,7 @@ The starter owns a complete `.neander/compose.yaml`, Dockerfile, literal-secret 
 
 ## Adding persistence or auth
 
-Use the block's complete `.neander/compose.yaml.example` as the maintained declaration. Merge it rather than inventing environment metadata or replacing application-specific settings. Install the block's dependencies, lockfile changes, runtime files and migrations together. Production builds must work without database credentials. Migrations run explicitly before rollout, never during image build or application startup. A private application must protect each data API and scope records by the authenticated user.
+The version 2 recipe declares `managed_services.web: [auth, email]`. Neander provisions tenant-scoped identity and SES through its native runtime. Firebase Admin uses the runtime identity, and the SES client uses the runtime credentials. Keep explicit environment requirements for the database, public origin and generated secrets. Production builds must work without database credentials. Migrations run explicitly before rollout, never during image build or application startup. A private application must protect each data API and scope records by the authenticated user.
 
 Each environment requirement includes an explicit provider: `Neon` for provisioned `DATABASE_URL`, `Neander` with `binding: public_origin` for a provisioned application origin, and `null` for user or generated values. Generated secrets use `generator: opaque-random`. Keep runtime variables server-side; do not embed secrets in frontend bundles or Docker build arguments. Preserve the literal-secret entrypoint; never source/eval its input.
 

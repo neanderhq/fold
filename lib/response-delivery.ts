@@ -1,5 +1,5 @@
 export type DeliveryKind = "alert" | "sheets";
-export type DeliveryStatus = "pending" | "delivered" | "failed" | "cancelled";
+export type DeliveryStatus = "pending" | "delivered" | "failed" | "uncertain" | "cancelled";
 
 export type AlertSettings = {
   address?: string;
@@ -39,9 +39,6 @@ export type SheetsSettings = {
 };
 
 export type SheetsView = {
-  serviceEmail: string | null;
-  code: string | null;
   connection: SheetsConnection | null;
-  publishedFields: SheetsField[];
   mappingIssue: string | null;
 };

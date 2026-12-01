@@ -20,8 +20,10 @@ require application credentials.
 
 The production entry point is also `pnpm test:template`. It exercises the built
 app, fictional seeds, owner login, private/public form behavior, persistent edits,
-and existing integration/browser regression suites. CI provisions Chromium and
-supplies only synthetic credentials. Keep the production suite's actual coverage
+and the browser regression suites. It separately runs the first creator and
+anonymous respondent on a newly migrated empty database, then exercises a real
+pre-port migration and restart on populated data. CI provisions Chromium and
+uses the official Firebase Auth emulator and a fictional SES endpoint. Keep the production suite's actual coverage
 and its recorded results separate from these instructions.
 
 ## Isolated runtime verification
@@ -29,14 +31,14 @@ and its recorded results separate from these instructions.
 Build `.neander/Dockerfile`, apply `.neander/migrate.mjs` and run the fictional seed
 before the smoke suite. `DATABASE_URL` and `NEANDER_TEMPLATE_TEST_DATABASE_URL`
 must refer to the same explicitly disposable PostgreSQL database. Set
-`NEANDER_TEMPLATE_IMAGE` to the built image and `BETTER_AUTH_URL` /
+`NEANDER_TEMPLATE_IMAGE` to the built image and `FOLD_APP_URL` /
 `NEANDER_TEMPLATE_TEST_ORIGIN` to its local HTTP origin. Supply unique test-only
-`BETTER_AUTH_SECRET` and `DEMO_PASSWORD`; never reuse live accounts or keys.
+`FOLD_APP_SECRET` and `DEMO_PASSWORD`; never reuse live accounts or keys.
 See `.github/workflows/check.yml` for executable setup.
 
 Existing builder/foundation/recovery tests remain under `scripts/`. They use
 fictional owners or isolated database schemas and clean up only their own records.
-The recovery suites inject delivery in-process and never send real email.
+The recovery suite uses real native emulator action codes and a loopback SES inbox. It never sends real email.
 Browser screenshots/reports belong in ignored `.cache/` unless deliberately
 reviewed, sanitized and committed as the template gallery.
 
@@ -45,9 +47,10 @@ usability, Cloud Run/managed Neon rollout or desktop Neander Publish. Add focuse
 regressions for changed behavior and investigate scanner findings instead of
 suppressing them. Do not replace application checks with boilerplate assertions.
 
-Input/ownership scenarios use separate fictional client IPs so unrelated test
-actors do not share the production sign-up limit. The recovery integration suite
-separately verifies rate-limit rejection, persistence and concurrent requests.
+Set `FOLD_FIRST_USE_ARTIFACTS` for optional browser recordings and evidence
+captures. In a local environment with Docker unavailable, the same suite may be
+run against the freshly built Next standalone server with
+`pnpm test:production --standalone`. CI still requires the Docker runtime.
 
 ## Editor workflow regressions
 

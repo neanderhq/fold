@@ -1,155 +1,220 @@
-// Verify the real built image with disposable PostgreSQL and fictional accounts.
-import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { mkdtemp, writeFile, rm, mkdir, copyFile, chmod } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { chromium } from 'playwright';
-import pg from 'pg';
+// Verify the production image (or explicitly selected local standalone build).
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { promisify } from "node:util";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, writeFile, readFile, rm, mkdir, copyFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright";
+import pg from "pg";
+import { startNativeFixtures } from "./test-native-services.mjs";
 
 const exec = promisify(execFile);
-const FORM = 'f01d0000-0000-4000-8000-000000000001';
+const FORM = "f01d0000-0000-4000-8000-000000000001";
+
 async function main() {
+  const local = process.argv.includes("--standalone");
   const image = process.env.NEANDER_TEMPLATE_IMAGE, databaseUrl = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
   const password = process.env.DEMO_PASSWORD;
-  assert.ok(image && databaseUrl && password && process.env.BETTER_AUTH_SECRET, 'Use a built image, disposable database and test secrets');
+  assert.ok((image || local) && databaseUrl && password, "Use a built app, a disposable database and seed password");
   assert.equal(process.env.DATABASE_URL, databaseUrl);
-  const origin = new URL(process.env.BETTER_AUTH_URL);
-  assert.ok(origin.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(origin.hostname));
-  const name = `fold-check-${randomUUID().slice(0, 12)}`, directory = await mkdtemp(join(tmpdir(), 'fold-check-'));
-  const bundle = join(directory, 'neander_environment'), runtimeDatabase = new URL(databaseUrl);
-  if (process.platform === 'darwin' && ['127.0.0.1', 'localhost'].includes(runtimeDatabase.hostname)) runtimeDatabase.hostname = 'host.docker.internal';
-  const environment = { DATABASE_URL: runtimeDatabase.href, BETTER_AUTH_URL: origin.origin, BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET, PASSWORD_RESET_ENABLED: 'false' };
-  await writeFile(bundle, Object.entries(environment).map(([key, value]) => `${key}=${value}`).join('\n') + '\n', { mode: 0o644 });
+  const origin = new URL(process.env.FOLD_APP_URL ?? process.env.NEANDER_TEMPLATE_TEST_ORIGIN);
+  const testAppSecret = process.env.FOLD_APP_SECRET ?? randomBytes(32).toString("hex");
+  for (const url of [origin, new URL(databaseUrl)]) {
+    assert.ok(["127.0.0.1", "localhost"].includes(url.hostname), "Use isolated loopback fixtures only.");
+  }
+  assert.equal(origin.protocol, "http:");
+  const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
+  const name = "fold-check-" + suffix, directory = await mkdtemp(join(tmpdir(), "fold-check-"));
+  const bundle = join(directory, "neander_environment");
   const db = new pg.Client({ connectionString: databaseUrl });
-  let browser, connected = false;
+  const newDatabases = [];
+  let fixtures, browser, attached = false, connected = false, child;
+
+  async function run(command, args, options = {}) {
+    try {
+      const result = await exec(command, args, { timeout: 240000, maxBuffer: 16 * 1024 * 1024, ...options });
+      process.stdout.write(result.stdout); process.stderr.write(result.stderr);
+    } catch (error) {
+      process.stdout.write(error.stdout || ""); process.stderr.write(error.stderr || ""); throw error;
+    }
+  }
   async function ready() {
     for (let attempt = 0; attempt < 120; attempt++) {
       try { if ((await fetch(`${origin.origin}/api/health`)).ok) return; } catch {}
+      if (child?.exitCode != null) break;
       await delay(500);
     }
-    throw new Error('Fold production image did not become ready');
+    throw new Error("Fold runtime did not become ready");
   }
-  async function run(command, args, options = {}) {
-    try { const result = await exec(command, args, { timeout: 240000, maxBuffer: 16 * 1024 * 1024, ...options }); process.stdout.write(result.stdout); process.stderr.write(result.stderr); }
-    catch (error) { process.stdout.write(error.stdout || ''); process.stderr.write(error.stderr || ''); throw error; }
-  }
-  async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
-  try {
-    const networking = process.platform === 'linux' ? ['--network', 'host', '--env', `PORT=${origin.port || 80}`] : ['--publish', `127.0.0.1:${origin.port || 80}:8080`];
-    await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...networking, image], { timeout: 60000 });
-    await ready(); await db.connect(); connected = true;
-    const before = (await db.query('SELECT id,draft,published FROM forms ORDER BY id')).rows;
-    assert.equal(before.length, 3);
-    const hash = (await db.query('SELECT password FROM account WHERE user_id=$1', ['fold-template-owner'])).rows[0].password;
-    await run('pnpm', ['db:seed']);
-    assert.deepEqual((await db.query('SELECT id,draft,published FROM forms ORDER BY id')).rows, before);
-    assert.equal((await db.query('SELECT password FROM account WHERE user_id=$1', ['fold-template-owner'])).rows[0].password, hash);
-    assert.equal((await db.query('SELECT count(*)::int AS n FROM responses')).rows[0].n, 5);
-    await run('pnpm', ['exec', 'playwright', 'install', ...(process.platform === 'linux' ? ['--with-deps'] : []), 'chromium']);
-    browser = await chromium.launch();
-    const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } }), page = await context.newPage();
-    page.setDefaultTimeout(20000);
-    await page.goto(origin.origin); assert.match(await page.title(), /Fold/);
-    await page.getByLabel('Email', { exact: true }).fill('owner@fold.test');
-    await page.getByLabel('Password', { exact: true }).fill(password);
-    await page.getByRole('button', { name: 'Log in', exact: true }).click();
-    await page.getByRole('heading', { name: 'My forms', exact: true }).waitFor();
-    await page.getByRole('heading', { name: 'Customer feedback', exact: true }).waitFor();
-    const forms = await json(await context.request.get(`${origin.origin}/api/forms`));
-    assert.equal(forms.length, 3); assert.equal(forms.find(f => f.id === FORM).responseCount, 3);
-    const capture = process.env.FOLD_CAPTURE_DIRECTORY;
-    if (capture) {
-      await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') });
-      await page.getByRole('button', { name: 'New form', exact: true }).click();
-      await page.getByRole('dialog', { name: 'Start your next form', exact: true }).waitFor();
-      await page.screenshot({ path: join(capture, 'screenshots/start-form.png'), animations: 'disabled' });
-      await page.getByRole('button', { name: 'Close', exact: true }).click();
-    }
-    await page.goto(`${origin.origin}/forms/${FORM}`);
-    await page.getByLabel('Form title', { exact: true }).waitFor();
-    assert.equal(await page.getByLabel('Form title', { exact: true }).inputValue(), 'Customer feedback');
-    if (capture) {
-      await page.screenshot({ path: join(capture, 'screenshots/editor.png'), animations: 'disabled' });
-      await page.getByRole('button', { name: 'Add block', exact: true }).click();
-      await page.getByRole('dialog', { name: 'Add a block', exact: true }).waitFor();
-      await page.screenshot({ path: join(capture, 'screenshots/add-block.png'), animations: 'disabled' });
-      await page.getByRole('button', { name: 'Close', exact: true }).click();
-      await page.getByRole('tab', { name: 'Settings', exact: true }).click();
-      await page.screenshot({ path: join(capture, 'screenshots/appearance.png'), animations: 'disabled' });
-      await page.getByRole('tab', { name: /^Questions/ }).click();
-      await page.getByRole('button', { name: 'Share', exact: true }).click();
-      await page.getByRole('dialog', { name: 'Share your form', exact: true }).waitFor();
-      await page.screenshot({ path: join(capture, 'screenshots/share.png'), animations: 'disabled' });
-      await page.getByRole('button', { name: 'Close', exact: true }).click();
-    }
-    await page.goto(`${origin.origin}/forms/${FORM}/responses`);
-    await page.getByRole('heading', { name: 'Responses', exact: true }).waitFor();
-    await page.getByRole('region', { name: 'Response list', exact: true }).getByRole('button').first().waitFor();
-    if (capture) {
-      await page.screenshot({ path: join(capture, 'screenshots/responses.png') });
-      await page.getByRole('tab', { name: 'Summary', exact: true }).click();
-      await page.getByRole('region', { name: 'Answer summaries', exact: true }).waitFor();
-      await page.screenshot({ path: join(capture, 'screenshots/summary.png') });
-    }
-    const anonymous = await browser.newContext(), publicPage = await anonymous.newPage();
-    await publicPage.goto(`${origin.origin}/f/${FORM}`);
-    await publicPage.getByRole('heading', { name: 'Customer feedback', exact: true }).waitFor();
-    assert.equal((await anonymous.request.get(`${origin.origin}/api/forms`)).status(), 401);
-    if (capture) await publicPage.screenshot({ path: join(capture, 'screenshots/public-form.png') });
-    const draft = forms.find(f => f.id === FORM).draft;
-    const edited = { ...draft, title: `Template edit ${randomUUID().slice(0, 8)}` };
-    await json(await context.request.patch(`${origin.origin}/api/forms/${FORM}`, { headers: { origin: origin.origin }, data: edited }));
-    await run('pnpm', ['db:seed']); await exec('docker', ['restart', name], { timeout: 60000 }); await ready();
-    assert.equal((await json(await context.request.get(`${origin.origin}/api/forms/${FORM}`))).draft.title, edited.title);
-    assert.equal((await json(await anonymous.request.get(`${origin.origin}/api/public/forms/${FORM}`))).title, draft.title);
-    await page.goto(`${origin.origin}/forms/${FORM}/integrations`);
-    await page.getByRole('status', { name: 'Alert status' }).getByText('Sender unconfigured').waitFor();
-    await page.getByRole('status', { name: 'Sheets status' }).getByText('Google Sheets unconfigured').waitFor();
-    await context.close(); await anonymous.close(); await browser.close(); browser = undefined;
-    // Existing delivery tests now run against the isolated production image.
-    await run(process.execPath, ['scripts/test-foundation.mjs', '--in-process']);
-    await run(process.execPath, ['scripts/test-foundation.mjs', `--origin=${origin.origin}`]);
-    await run(process.execPath, ['scripts/test-builder.mjs', `--origin=${origin.origin}`]);
-    await run(process.execPath, ['scripts/test-password-recovery.mjs']);
-    const browserEnvironment = { ...process.env, PLAYWRIGHT_MODULE: 'playwright' };
-    await run(process.execPath, ['scripts/test-builder-browser.cjs'], { env: browserEnvironment });
-    await run(process.execPath, ['scripts/test-response-navigation-browser.cjs'], { env: browserEnvironment });
-    await run(process.execPath, ['scripts/test-editor-browser.cjs'], { env: browserEnvironment });
-    await run(process.execPath, ['scripts/test-product-polish-browser.cjs'], { env: browserEnvironment });
-    await run(process.execPath, ['scripts/test-multi-page-browser.cjs'], { env: browserEnvironment });
-    await run(process.execPath, ['scripts/test-conditional-browser.cjs'], { env: browserEnvironment });
-
-    // Restart the same image with only synthetic provider credentials and a
-    // fixture that intercepts the actual provider HTTP requests before I/O.
-    await exec('docker', ['rm', '--force', name], { timeout: 30000 });
-    const providerDirectory = join(directory, 'provider');
-    await mkdir(providerDirectory);
-    await chmod(providerDirectory, 0o777);
-    await copyFile('scripts/test-delivery-provider.cjs', join(providerDirectory, 'provider.cjs'));
-    await writeFile(join(providerDirectory, 'controls.json'), JSON.stringify({ mail: 'ok', sheets: 'ok', proofs: {} }));
-    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { format: 'pem', type: 'pkcs8' }, publicKeyEncoding: { format: 'pem', type: 'spki' } });
-    const controlledEnvironment = {
-      ...environment,
-      RESEND_API_KEY: 'synthetic-fold-provider-test',
-      RESPONSE_ALERT_FROM: 'Fold <alerts@example.invalid>',
-      RESPONSE_ALERT_SENDER_VERIFIED: 'true',
-      GOOGLE_SHEETS_SERVICE_EMAIL: 'fold-test@fold-test.iam.gserviceaccount.com',
-      GOOGLE_SHEETS_SERVICE_KEY: privateKey.trim().replaceAll('\n', '\\n'),
+  async function start(url) {
+    const runtime = new URL(url);
+    if (!local && process.platform === "darwin") runtime.hostname = "host.docker.internal";
+    const environment = {
+      ...(local ? fixtures.environment : fixtures.runtimeEnvironment),
+      DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret,
     };
-    await writeFile(bundle, Object.entries(controlledEnvironment).map(([key, value]) => `${key}=${value}`).join('\n') + '\n');
-    await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,
-      '--mount', `type=bind,src=${providerDirectory},dst=/fold-provider-test`,
-      '--env', 'NODE_OPTIONS=--require=/fold-provider-test/provider.cjs', ...networking, image], { timeout: 60000 });
+    if (local) {
+      child = spawn(process.execPath, [".next/standalone/server.js"], {
+        stdio: "inherit", env: { ...process.env, ...environment, NODE_ENV: "production", PORT: origin.port, HOSTNAME: "127.0.0.1" },
+      });
+    } else {
+      await writeFile(bundle, Object.entries(environment).map(([key, value]) => `${key}=${value}`).join("\n") + "\n", { mode: 0o644 });
+      const networking = process.platform === "linux" ? ["--network", "host", "--env", `PORT=${origin.port}`] : ["--publish", `127.0.0.1:${origin.port}:8080`];
+      await exec("docker", ["run", "--detach", "--name", name, "--mount",
+        `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...networking, image], { timeout: 60000 });
+      attached = true;
+    }
     await ready();
-    await run(process.execPath, ['scripts/test-delivery-browser.cjs'], { env: { ...browserEnvironment, FOLD_PROVIDER_FIXTURE_DIR: providerDirectory } });
-    console.log('PASS: built Fold image, fictional seeded owner/forms/responses, repeat seed preservation, persistent edit after restart, live API and desktop/mobile browser suites');
+  }
+  async function stop() {
+    if (local && child) {
+      if (child.exitCode === null && child.signalCode === null) {
+        const ended = once(child, "exit"); child.kill("SIGTERM"); await ended;
+      }
+      child = undefined;
+    }
+    if (attached) {
+      await exec("docker", ["rm", "--force", name], { timeout: 30000 });
+      attached = false;
+    }
+  }
+  async function temporaryDb(label) {
+    const database = "fold_" + label + "_" + suffix;
+    await db.query(`CREATE DATABASE ${database}`);
+    newDatabases.push(database);
+    await db.query(`ALTER DATABASE ${database} SET timezone = 'UTC'`);
+    const url = new URL(databaseUrl);
+    url.pathname = "/" + database;
+    return url.href;
+  }
+  function fixtureEnv(url) {
+    return { ...process.env, ...fixtures.environment, DATABASE_URL: url, NEANDER_TEMPLATE_TEST_DATABASE_URL: url,
+      FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret, PLAYWRIGHT_MODULE: "playwright" };
+  }
+  async function json(response, status = 200) {
+    assert.equal(response.status(), status, await response.text());
+    return response.json();
+  }
+
+  try {
+    await db.connect(); connected = true;
+    fixtures = await startNativeFixtures();
+    browser = await chromium.launch();
+    const migrate = resolve(".neander/migrate.mjs");
+
+    const empty = await temporaryDb("empty");
+    await run(process.execPath, [migrate], { env: fixtureEnv(empty) });
+    await start(empty);
+    await run(process.execPath, ["scripts/test-first-use-browser.cjs"], { env: fixtureEnv(empty) });
+    await stop();
+
+    // Start with the actual pre-port migrations and seed, then upgrade it.
+    const legacy = await temporaryDb("legacy"), old = join(directory, "pre-port");
+    await mkdir(join(old, "drizzle", "meta"), { recursive: true });
+    const journal = JSON.parse(await readFile("drizzle/meta/_journal.json", "utf8"));
+    journal.entries = journal.entries.filter(entry => entry.idx < 4);
+    for (const entry of journal.entries) await copyFile(`drizzle/${entry.tag}.sql`, join(old, "drizzle", entry.tag + ".sql"));
+    await writeFile(join(old, "drizzle", "meta", "_journal.json"), JSON.stringify(journal));
+    await run(process.execPath, [migrate], { env: fixtureEnv(legacy), cwd: old });
+    await run("pnpm", ["db:seed"], { env: fixtureEnv(legacy) });
+    const previous = new pg.Client({ connectionString: legacy });
+    await previous.connect();
+    try {
+      const [answer] = (await previous.query("SELECT id,answers FROM responses WHERE form_id=$1 ORDER BY id", [FORM])).rows;
+      const ownerId = "fold-template-owner";
+      const field = "f01d0000-0000-4000-8000-000000000101";
+      const sheet = { connection: { title: "Fictional archival sheet", spreadsheetId: "fictional-sheet-1234", sheetId: 1,
+        fields: [{ id: field, label: "Your name", type: "short_text" }] } };
+      await previous.query("INSERT INTO response_settings(form_id,sheets) VALUES($1,$2)", [FORM, sheet]);
+      await previous.query("INSERT INTO response_deliveries(form_id,response_id,kind,status) VALUES($1,$2,'alert','failed'),($1,$2,'sheets','pending')", [FORM, answer.id]);
+      await run(process.execPath, [migrate], { env: fixtureEnv(legacy) });
+      await start(legacy);
+      const check = await browser.newContext();
+      const create = body => check.request.post(origin.origin + "/api/auth/sign-up/email", { headers: { origin: origin.origin }, data: body });
+      const login = data => check.request.post(origin.origin + "/api/auth/sign-in/email", { headers: { origin: origin.origin }, data });
+      const email = "owner@fold.test";
+      await json(await create({ name: "Untrusted duplicate", email, password: "Different fictional password!" }), 400);
+      await json(await login({ email, password: "Different fictional password!" }), 401);
+      assert.equal((await previous.query('SELECT native_uid FROM "user" WHERE id = $1', [ownerId])).rows[0].native_uid, null);
+      assert.equal((await json(await login({ email, password }))).user.id, ownerId);
+      assert.equal((await previous.query("SELECT 1 FROM account WHERE user_id = $1", [ownerId])).rowCount, 0);
+      await stop(); await start(legacy);
+      const privatePath = origin.origin + "/api/forms/" + FORM;
+      assert.deepEqual((await json(await check.request.get(privatePath + "/responses/" + answer.id))).answers, answer.answers);
+      const settings = await json(await check.request.get(privatePath + "/integrations"));
+      assert.deepEqual(settings.sheets.connection, sheet.connection);
+      assert.equal(settings.recent.find(row => row.kind === "alert").status, "uncertain");
+      const action = data => check.request.post(privatePath + "/integrations", { headers: { origin: origin.origin }, data });
+      const screenshots = process.env.FOLD_CAPTURE_DIRECTORY;
+      if (screenshots) {
+        const file = join(screenshots, "screenshots");
+        await mkdir(file, { recursive: true });
+        const settingsPage = await check.newPage();
+        await settingsPage.goto(origin.origin + "/forms/" + FORM + "/integrations");
+        await settingsPage.getByText("Fictional archival sheet", { exact: false }).waitFor();
+        for (const width of [1440, 375]) {
+          await settingsPage.setViewportSize({ width, height: 812 });
+          assert.ok(await settingsPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+          await settingsPage.screenshot({ path: join(file, `sheets-paused-${width}.png`), fullPage: true });
+        }
+      }
+      await json(await action({ action: "retry", responseId: answer.id, kind: "sheets" }), 409);
+      await json(await action({ action: "sheets-disconnect" }));
+      assert.equal((await json(await check.request.get(privatePath + "/integrations"))).recent.find(row => row.kind === "sheets").status, "cancelled");
+      assert.deepEqual((await json(await check.request.get(privatePath + "/responses/" + answer.id))).answers, answer.answers);
+      await check.close();
+    } finally { await previous.end(); }
+    await stop();
+    console.log("FOLD_UPGRADE_PASSED: pre-port data, password-proved adoption, preserved owner ID and answer, restart, paused mapping and safe disconnect");
+
+    // The normal template seed ran in the caller's separate disposable DB.
+    await start(databaseUrl);
+    const before = (await db.query("SELECT id,draft,published FROM forms ORDER BY id")).rows;
+    assert.equal(before.length, 3);
+    await run("pnpm", ["db:seed"]);
+    assert.deepEqual((await db.query("SELECT id,draft,published FROM forms ORDER BY id")).rows, before);
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM responses")).rows[0].n, 5);
+    const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } }), page = await context.newPage();
+    await page.goto(origin.origin);
+    assert.match(await page.title(), /Fold/);
+    await page.getByLabel("Email", { exact: true }).fill("owner@fold.test");
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page.getByRole("button", { name: "Log in", exact: true }).click();
+    await page.getByRole("heading", { name: "Customer feedback", exact: true }).waitFor();
+    const url = origin.origin + "/api/forms/" + FORM;
+    const oldDraft = (await json(await context.request.get(url))).draft;
+    const edited = { ...oldDraft, title: "Fictional template edit " + suffix };
+    await json(await context.request.patch(url, { headers: { origin: origin.origin }, data: edited }));
+    await run("pnpm", ["db:seed"]);
+    await stop(); await start(databaseUrl);
+    assert.deepEqual((await json(await context.request.get(url))).draft, edited);
+    const anonymous = await browser.newContext();
+    assert.equal((await json(await anonymous.request.get(origin.origin + "/api/public/forms/" + FORM))).title, oldDraft.title);
+    assert.equal((await anonymous.request.get(origin.origin + "/api/forms")).status(), 401);
+    await json(await context.request.patch(url, { headers: { origin: origin.origin }, data: oldDraft }));
+    await context.close(); await anonymous.close();
+    const env = fixtureEnv(databaseUrl);
+    await run(process.execPath, ["scripts/test-foundation.mjs", "--in-process"], { env });
+    await run(process.execPath, ["scripts/test-foundation.mjs", `--origin=${origin.origin}`], { env });
+    await run(process.execPath, ["scripts/test-builder.mjs", `--origin=${origin.origin}`], { env });
+    await run(process.execPath, ["scripts/test-managed-account.mjs"], { env });
+    for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional", "delivery"]) {
+      await run(process.execPath, [`scripts/test-${suite}-browser.cjs`], { env });
+    }
+    console.log("PASS: Fold production runtime, managed fixtures, empty first use, historical upgrade, separate seed and restart, and desktop/mobile suites");
   } finally {
-    await browser?.close(); if (connected) await db.end();
-    try { await exec('docker', ['rm', '--force', name], { timeout: 30000 }); } finally { await rm(directory, { recursive: true, force: true }); }
+    await browser?.close();
+    await stop();
+    if (connected) {
+      for (const database of newDatabases) await db.query(`DROP DATABASE ${database} WITH (FORCE)`);
+      await db.end();
+    }
+    await fixtures?.close();
+    await rm(directory, { recursive: true, force: true });
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

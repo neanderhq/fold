@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileText, Plus } from "lucide-react";
-import { authClient } from "@/app/auth-client";
+import { authClient, useOwnerSession } from "@/app/auth-client";
 import { api } from "@/lib/api-client";
 import type { SavedForm } from "@/lib/form-types";
 import { Button } from "@/components/ui/button";
@@ -99,7 +99,7 @@ function Dashboard() {
 }
 
 export function Workspace() {
-  const { data: session, isPending, error } = authClient.useSession();
+  const { data: session, isPending, error } = useOwnerSession();
   if (isPending) return <div className="mx-auto max-w-5xl px-6"><Loading /></div>;
   if (error) return <main className="mx-auto max-w-md p-8"><ErrorNotice message="Could not load your session. Please refresh to try again." /></main>;
   return session ? <Dashboard /> : <SignIn />;

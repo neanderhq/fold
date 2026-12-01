@@ -56,10 +56,10 @@ export function DeliverySettings({ id }: { id: string }) {
         <CardContent aria-labelledby="alert-heading" className="space-y-4">
           <p className="text-sm text-muted-foreground">Email the workspace owner a private response link. Answers stay in Fold.</p>
           <div role="status" aria-label="Alert status" className="space-y-1 text-sm">
-            <p><strong>{!alert.configured ? "Sender unconfigured" : alert.enabled ? "Alerts on" : alert.awaitingCode ? "Verification required" : "Alerts off"}</strong></p>
+            <p><strong>{!alert.configured ? "Managed email unavailable" : alert.enabled ? "Alerts on" : alert.awaitingCode ? "Verification required" : "Alerts off"}</strong></p>
             <p className="break-all text-muted-foreground">{alert.address}</p>
           </div>
-          {!alert.configured && <p className="text-sm text-muted-foreground">Ask your deployment operator to configure a verified mail sender.</p>}
+          {!alert.configured && <p className="text-sm text-muted-foreground">Try again after Neander’s managed email is available.</p>}
           {alert.enabled ? <Button variant="outline" disabled={busy} onClick={() => void perform({ action: "alert-disable" })}>Disable alerts</Button>
             : alert.configured && <div className="space-y-3">
               {alert.awaitingCode && <form className="space-y-3" onSubmit={event => {
@@ -104,12 +104,12 @@ export function DeliveryActivity({ id, items, kind, busy, onAction }: {
       {items.length === 0 ? <p className="text-muted-foreground">No delivery attempts yet.</p>
         : <ul className="divide-y">{items.map(item => <li key={item.responseId} className="flex flex-wrap items-start justify-between gap-3 py-3">
           <div className="min-w-0 space-y-1">
-            <p className="font-medium">{item.status === "delivered" ? kind === "alert" ? "Accepted by mail provider" : "Synced" : item.status === "failed" ? "Delivery failed" : item.status === "cancelled" ? "Cancelled" : "Pending"}</p>
+            <p className="font-medium">{item.status === "delivered" ? kind === "alert" ? "Accepted by mail provider" : "Synced" : item.status === "failed" ? "Delivery failed" : item.status === "cancelled" ? "Cancelled" : item.status === "uncertain" ? "Send unconfirmed" : kind === "sheets" ? "Paused" : "Pending"}</p>
             {item.detail && <p className="break-words text-muted-foreground">{item.detail}</p>}
             <Link className="text-primary underline" href={`/forms/${id}/responses?response=${item.responseId}`}>Open response</Link>
             <p className="text-xs text-muted-foreground">{new Date(item.updatedAt).toLocaleString()}</p>
           </div>
-          {(item.status === "pending" || item.status === "failed") &&
+          {kind === "alert" && (item.status === "pending" || item.status === "failed") &&
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void onAction({ action: "retry", responseId: item.responseId, kind })}>Retry delivery</Button>}
         </li>)}</ul>}
     </CardContent>

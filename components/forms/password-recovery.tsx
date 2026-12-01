@@ -43,7 +43,7 @@ export function PasswordRecovery({ reset = false, enabled }: { reset?: boolean; 
     try {
       const result = reset
         ? await authClient.resetPassword({ token, newPassword: password })
-        : await authClient.requestPasswordReset({ email: String(fields.get("email")), redirectTo: `${window.location.origin}/reset-password` });
+        : await authClient.requestPasswordReset({ email: String(fields.get("email")) });
       if (result.error) {
         if (result.error.status === 429) setError("Too many requests. Please wait before trying again.");
         else if (result.error.status === 503) setError("Password recovery is currently unavailable. Please try again later.");
@@ -61,7 +61,7 @@ export function PasswordRecovery({ reset = false, enabled }: { reset?: boolean; 
     {!enabled ? <div className="fold-recovery-card mt-7"><p role="status">Password recovery is currently unavailable. Please try again later.</p></div>
       : !ready ? <div className="fold-recovery-card mt-7"><p role="status">Checking your link…</p></div>
       : done ? <div className="fold-recovery-card mt-7 space-y-5">
-        <p role="status">{reset ? "Your password has changed and all previous sessions have been signed out. Log in with your new password." : "If an account exists for that email, a reset link will be sent. Check your inbox and spam folder. The link expires in 30 minutes and works once."}</p>
+        <p role="status">{reset ? "Your password has changed and all previous sessions have been signed out. Log in with your new password." : "If an account exists for that email, a reset link will be sent. Check your inbox and spam folder. The link expires and works once."}</p>
         {reset && <Button asChild size="lg" className="w-full"><Link href="/">Log in with your new password<ArrowRight aria-hidden="true" /></Link></Button>}
       </div>
       : invalid ? <div className="fold-recovery-card mt-7 space-y-5"><ErrorNotice message="This reset link is invalid, expired or already used. Request a new link to continue." /><Button asChild size="lg" className="w-full"><Link href="/forgot-password">Request a new link<ArrowRight aria-hidden="true" /></Link></Button></div>
@@ -71,7 +71,7 @@ export function PasswordRecovery({ reset = false, enabled }: { reset?: boolean; 
             : <div className="space-y-2"><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" /></div>}
           {error && <ErrorNotice message={error} />}
           <Button className="w-full" size="lg" disabled={busy}>{busy ? "Please wait…" : reset ? "Reset password" : "Send reset link"}<ArrowRight aria-hidden="true" /></Button>
-          {!reset && <p className="fold-recovery-note">Your reset link expires in 30 minutes and works once.</p>}
+          {!reset && <p className="fold-recovery-note">Your reset link expires and works once.</p>}
         </form></>}
     <Button asChild variant="link" className="fold-auth-link mt-6 self-start px-0"><Link href="/">Back to log in</Link></Button>
   </AuthShell>;
