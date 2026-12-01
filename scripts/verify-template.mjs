@@ -145,7 +145,7 @@ async function main() {
       '--mount', `type=bind,src=${providerDirectory},dst=/fold-provider-test`,
       '--env', 'NODE_OPTIONS=--require=/fold-provider-test/provider.cjs', ...networking, image], { timeout: 60000 });
     await ready();
-    await run(process.execPath, ['scripts/test-delivery-browser.cjs'], { env: { ...browserEnvironment, FOLD_PROVIDER_FIXTURE_DIR: providerDirectory } });
+    await run(process.execPath, ['scripts/test-delivery-browser.cjs'], { env: { ...browserEnvironment, FOLD_PROVIDER_FIXTURE_DIR: providerDirectory, FOLD_PROVIDER_CONTAINER: name } });
     console.log('PASS: built Fold image, fictional seeded owner/forms/responses, repeat seed preservation, persistent edit after restart, live API and desktop/mobile browser suites');
   } finally {
     await browser?.close(); if (connected) await db.end();
