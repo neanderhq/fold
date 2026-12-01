@@ -102,6 +102,9 @@ async function main() {
     const codeEvent = events().find(event => event.type === "mail-accepted" && event.key.startsWith("fold-alert-verify-"));
     assert.deepEqual(codeEvent.message.to, [emails[0]]);
     const code = /\b\d{8}\b/.exec(codeEvent.message.text)[0];
+    assert.ok(codeEvent.message.html.includes(code));
+    assert.match(codeEvent.message.html, /expires in 15 minutes/);
+    assert.doesNotMatch(codeEvent.message.html, /<a\b/);
     await post("alert-start", {}, 429);
     await post("alert-confirm", { code: code === "11111111" ? "22222222" : "11111111" }, 400);
     await db.query("UPDATE response_settings SET alert=jsonb_set(alert, '{challenge,expiresAt}', '0') WHERE form_id=$1", [id]);
@@ -172,6 +175,9 @@ async function main() {
     assert.deepEqual(message.to, [emails[0]]);
     assert.doesNotMatch(message.text, /Private fictional note|Workshop intake|=1\+2/);
     const responseLink = message.text.match(/https?:[^\s]+/)[0];
+    assert.ok(message.html.includes(`href="${responseLink}"`));
+    assert.match(message.html, /View response/);
+    assert.doesNotMatch(message.html, /Private fictional note|Workshop intake|=1\+2/);
     assert.equal(new URL(responseLink).searchParams.get("response"), responseId);
     await page.goto(responseLink);
     await page.getByRole("region", { name: "Response detail" }).getByText("Private fictional note").waitFor();
@@ -199,6 +205,9 @@ async function main() {
     await byStatus(uncertain, "alert", "delivered");
     await byStatus(uncertain, "sheets", "delivered");
     assert.equal(events().filter(event => event.type === "mail-accepted" && event.key.endsWith(uncertain)).length, 1);
+    const mailAttempts = events().filter(event => event.type === "mail-attempt" && event.key.endsWith(uncertain));
+    assert.equal(mailAttempts.length, 2);
+    assert.equal(mailAttempts[0].body, mailAttempts[1].body);
     assert.equal(events().filter(event => event.type === "sheet-written" && event.row[0] === uncertain).length, 1);
 
     control.mail = "fail";

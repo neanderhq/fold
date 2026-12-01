@@ -3,6 +3,7 @@ import { boolean, check, index, jsonb, pgTable, primaryKey, text, timestamp, uui
 import type { Answers, FormSchema } from "../lib/form-schema";
 import type { AlertSettings, DeliveryKind, DeliveryStatus, SheetsSettings } from "../lib/response-delivery";
 import { user } from "./auth-schema";
+import type { ResponseAlertPayload } from "./response-alerts";
 
 export * from "./auth-schema";
 
@@ -47,6 +48,7 @@ export const responseDeliveries = pgTable("response_deliveries", {
   kind: text("kind").$type<DeliveryKind>().notNull(),
   status: text("status").$type<DeliveryStatus>().notNull().default("pending"),
   detail: text("detail"),
+  alertPayload: jsonb("alert_payload").$type<ResponseAlertPayload>(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   primaryKey({ columns: [table.responseId, table.kind] }),

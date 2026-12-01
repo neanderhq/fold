@@ -1,6 +1,6 @@
-type Message = { from: string; to: string; subject: string; text: string; html?: string };
+export type ResendMessage = { from: string; to: string; subject: string; text: string; html?: string };
 
-export function sendResendMessage(apiKey: string, idempotencyKey: string, { to, ...message }: Message, send: typeof fetch = fetch) {
+export function sendResendMessage(apiKey: string, idempotencyKey: string, { from, to, subject, text, html }: ResendMessage, send: typeof fetch = fetch) {
   return send("https://api.resend.com/emails", {
     method: "POST",
     headers: {
@@ -8,7 +8,7 @@ export function sendResendMessage(apiKey: string, idempotencyKey: string, { to, 
       "content-type": "application/json",
       "idempotency-key": idempotencyKey,
     },
-    body: JSON.stringify({ ...message, to: [to] }),
+    body: JSON.stringify({ from, subject, text, html, to: [to] }),
     signal: AbortSignal.timeout(10_000),
     redirect: "error",
   });
