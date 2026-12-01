@@ -2,10 +2,18 @@
 const assert = require("node:assert/strict");
 const { readFileSync, appendFileSync } = require("node:fs");
 
-const directory = "/fold-provider-test";
+const directory = process.env.FOLD_PROVIDER_FIXTURE_DIR || "/fold-provider-test";
 const actualFetch = globalThis.fetch;
 const sheets = new Map();
-const emails = new Set();
+const emails = new Map();
+try {
+  for (const line of readFileSync(`${directory}/events.ndjson`, "utf8").split("\n").filter(Boolean)) {
+    const event = JSON.parse(line);
+    if (event.type === "mail-accepted") emails.set(event.key, event.body);
+  }
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
 const json = (body, status = 200) => Response.json(body, { status });
 const record = event => appendFileSync(`${directory}/events.ndjson`, JSON.stringify(event) + "\n");
 function controls() { return JSON.parse(readFileSync(`${directory}/controls.json`, "utf8")); }
@@ -21,13 +29,14 @@ globalThis.fetch = async function controlledFetch(input, init) {
     const request = new Request(input, init);
     assert.equal(request.headers.get("authorization"), "Bearer synthetic-fold-provider-test");
     const key = request.headers.get("idempotency-key");
-    const message = await request.json();
+    const body = await request.text();
+    const message = JSON.parse(body);
     const mode = controls().mail;
-    record({ type: "mail-attempt", key, message });
-    if (emails.has(key)) return json({ id: key });
+    record({ type: "mail-attempt", key, message, body });
+    if (emails.has(key)) return emails.get(key) === body ? json({ id: key }) : json({ name: "invalid_idempotent_request" }, 409);
     if (mode === "fail" && key.startsWith("fold-response-alert-")) return json({}, 503);
-    emails.add(key);
-    record({ type: "mail-accepted", key, message });
+    emails.set(key, body);
+    record({ type: "mail-accepted", key, message, body });
     if (mode === "lost" && key.startsWith("fold-response-alert-")) throw new Error("Fixture lost the mail acknowledgment");
     return json({ id: key });
   }

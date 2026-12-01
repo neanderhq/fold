@@ -61,7 +61,7 @@ function resetEmail(url: string) {
         <p style="margin:16px 0 0;color:#52525b;font-size:14px;line-height:1.6">${expiry}</p>
       </td></tr>
       <tr><td style="padding:28px 0 0">
-        <p style="margin:0 0 32px;font-size:14px;line-height:1.6"><a href="${link}" style="color:#2563eb;text-decoration:underline">If the button doesn’t work, open the reset page.</a></p>
+        <p style="margin:0 0 32px;font-size:14px;line-height:1.6"><a href="${link}" style="display:inline-block;padding:12px 0;line-height:20px;color:#2563eb;text-decoration:underline">If the button doesn’t work, open the reset page.</a></p>
         <p style="margin:0;color:#52525b;font-size:14px;line-height:1.6">${ignore}</p>
       </td></tr>
     </table>

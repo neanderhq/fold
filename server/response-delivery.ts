@@ -3,7 +3,7 @@ import type { DeliveryKind } from "../lib/response-delivery";
 import { getDb, type FoldTransaction } from "./db";
 import { forms, responseDeliveries, responses, responseSettings, user, workspaces } from "./schema";
 import { mappingIssue, syncResponse } from "./google-sheets";
-import { alertRetryAllowed, alertsEnabled, sendResponseAlert } from "./response-alerts";
+import { alertRetryAllowed, alertsEnabled, alertSenderUnavailable, responseAlertMessage, sendResponseAlert } from "./response-alerts";
 
 async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
   const [owner] = await db.select({ email: user.email }).from(workspaces)
@@ -18,7 +18,9 @@ export async function queueResponseDeliveries(db: FoldTransaction, form: typeof 
     kinds.push("alert");
   }
   if (settings?.sheets.connection) kinds.push("sheets");
-  if (kinds.length) await db.insert(responseDeliveries).values(kinds.map(kind => ({ responseId, formId: form.id, kind })));
+  if (kinds.length) await db.insert(responseDeliveries).values(kinds.map<typeof responseDeliveries.$inferInsert>(kind => ({
+    responseId, formId: form.id, kind, alertPayload: kind === "alert" ? { format: "html" } : null,
+  })));
   return kinds;
 }
 
@@ -37,6 +39,14 @@ export function recentDeliveries(formId: string) {
 }
 
 export async function dispatchDelivery(formId: string, responseId: string, kind: DeliveryKind) {
+  if (await prepareOrDispatch(formId, responseId, kind)) {
+    await prepareOrDispatch(formId, responseId, kind);
+  }
+}
+
+// A new snapshot must commit before any provider call. If the process stops
+// during a send, the next attempt can reuse the same envelope and bodies.
+function prepareOrDispatch(formId: string, responseId: string, kind: DeliveryKind) {
   return getDb().transaction(async db => {
     // Keep provider attempts and changes to delivery settings ordered, while
     // leaving the published form row available for additional respondents.
@@ -47,6 +57,7 @@ export async function dispatchDelivery(formId: string, responseId: string, kind:
       .innerJoin(responses, eq(responses.id, responseDeliveries.responseId))
       .where(and(eq(responseDeliveries.formId, formId), eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, kind)));
     if (!row || row.delivery.status === "delivered" || row.delivery.status === "cancelled") return;
+    const deliveryKey = and(eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, kind));
     let detail: string | null;
     if (kind === "alert") {
       const email = await currentOwnerEmail(db, form.workspaceId);
@@ -54,9 +65,28 @@ export async function dispatchDelivery(formId: string, responseId: string, kind:
         await cancelDeliveries(db, formId, kind);
         return;
       }
-      detail = !alertRetryAllowed(row.response.createdAt)
-        ? "The safe mail retry window closed. Check the inbox before taking any further action."
-        : await sendResponseAlert(formId, responseId, email);
+      const payload = row.delivery.alertPayload;
+      const message = payload?.message;
+      if (message && message.to.toLowerCase() !== email.toLowerCase()) {
+        await db.update(responseDeliveries).set({ status: "cancelled", detail: null, updatedAt: new Date() })
+          .where(deliveryKey);
+        return;
+      }
+      if (!alertRetryAllowed(row.response.createdAt)) {
+        detail = "The safe mail retry window closed. Check the inbox before taking any further action.";
+      } else if (message) {
+        detail = await sendResponseAlert(responseId, message);
+      } else {
+        // Rows queued before alert formatting may have already attempted their text-only request.
+        const format = payload?.format ?? "plain";
+        const prepared = responseAlertMessage(formId, responseId, email, format);
+        if (prepared) {
+          await db.update(responseDeliveries).set({ alertPayload: { format, message: prepared } })
+            .where(deliveryKey);
+          return true;
+        }
+        detail = alertSenderUnavailable;
+      }
     } else {
       const connection = settings?.sheets.connection;
       if (!connection) {
@@ -70,6 +100,6 @@ export async function dispatchDelivery(formId: string, responseId: string, kind:
       if (!detail) detail = await syncResponse(connection, row.response);
     }
     await db.update(responseDeliveries).set({ detail, status: detail ? "failed" : "delivered", updatedAt: new Date() })
-      .where(and(eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, kind)));
+      .where(deliveryKey);
   });
 }

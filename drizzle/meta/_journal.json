@@ -29,6 +29,13 @@
       "when": 1795602758427,
       "tag": "0003_google_sheets_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796118133391,
+      "tag": "0004_preserve-alert-payload",
+      "breakpoints": true
     }
   ]
 }

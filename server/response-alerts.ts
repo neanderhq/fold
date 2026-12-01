@@ -5,7 +5,8 @@ import type { FoldTransaction } from "./db";
 import { resolveAuthBaseURL } from "./auth-base-url";
 import { HttpError } from "./http";
 import { forms, responseSettings } from "./schema";
-import { sendResendMessage } from "./resend";
+import { sendResendMessage, type ResendMessage } from "./resend";
+import { alertEmail } from "./alert-email";
 
 const codeLifetime = 15 * 60 * 1000;
 const retryLifetime = 23 * 60 * 60 * 1000;
@@ -31,16 +32,31 @@ export function alertRetryAllowed(createdAt: Date) {
   return Date.now() - createdAt.valueOf() < retryLifetime;
 }
 
-export async function sendResponseAlert(formId: string, responseId: string, email: string) {
-  const { configured, from, apiKey } = alertConfiguration();
-  if (!configured) return "The mail sender is unavailable. Restore its configuration before retrying.";
+export type ResponseAlertPayload = { format: "plain" | "html"; message?: ResendMessage };
+
+export const alertSenderUnavailable = "The mail sender is unavailable. Restore its configuration before retrying.";
+
+export function responseAlertMessage(formId: string, responseId: string, email: string, format: ResponseAlertPayload["format"]): ResendMessage | null {
+  const { configured, from } = alertConfiguration();
+  if (!configured) return null;
   const url = new URL(`/forms/${formId}/responses?response=${responseId}`, resolveAuthBaseURL());
+  const subject = "New Fold response";
+  return {
+    from, to: email, subject,
+    text: `A form has received a new response. Sign in to Fold to view it:\n\n${url.href}`,
+    ...(format === "html" ? { html: alertEmail({
+      subject, instruction: "A form has received a new response. Sign in to Fold to view it.",
+      action: { label: "View response", url: url.href },
+      footer: "You enabled new-response alerts in your Fold form’s alert settings.",
+    }) } : {}),
+  };
+}
+
+export async function sendResponseAlert(responseId: string, message: ResendMessage) {
+  const { configured, apiKey } = alertConfiguration();
+  if (!configured) return alertSenderUnavailable;
   try {
-    const response = await sendResendMessage(apiKey, `fold-response-alert-${responseId}`, {
-      from, to: email,
-      subject: "New Fold response",
-      text: `A form has received a new response. Sign in to Fold to view it:\n\n${url.href}`,
-    });
+    const response = await sendResendMessage(apiKey, `fold-response-alert-${responseId}`, message);
     return response.ok ? null : "The mail provider did not accept this alert. Check the sender configuration and retry.";
   } catch {
     return "The mail provider could not confirm this alert. Retry while the original send can still be deduplicated.";
@@ -75,6 +91,10 @@ export async function changeAlerts(db: FoldTransaction, form: { id: string; work
       const response = await sendResendMessage(configuration.apiKey, `fold-alert-verify-${randomUUID()}`, {
         from: configuration.from, to: address, subject: "Verify your Fold alert address",
         text: `Enter this code in your Fold form’s alert settings: ${code}\n\nThe code expires in 15 minutes.`,
+        html: alertEmail({
+          subject: "Verify your Fold alert address", instruction: "Enter this code in your Fold form’s alert settings.",
+          action: { code }, footer: "The code expires in 15 minutes.",
+        }),
       });
       if (response.ok) return { settings };
     } catch { /* The request time must still limit immediate repeats. */ }
