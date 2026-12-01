@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -29,17 +29,20 @@ export async function startNativeFixtures() {
   const directory = await mkdtemp(join(tmpdir(), "fold-managed-test-"));
   const [authPort, hubPort, logPort] = await Promise.all([unusedPort(), unusedPort(), unusedPort()]);
   const projectId = "demo-fold-" + randomUUID().slice(0, 8);
-  const config = join(directory, "firebase.json"), logPath = join(directory, "emulator.log");
+  const config = join(directory, "firebase.json");
   await writeFile(config, JSON.stringify({ emulators: {
     auth: { host: "127.0.0.1", port: authPort }, hub: { host: "127.0.0.1", port: hubPort },
     logging: { host: "127.0.0.1", port: logPort }, ui: { enabled: false },
   } }));
-  const log = await open(logPath, "w", 0o600);
   const authProcess = spawn(process.execPath, [require.resolve("firebase-tools/lib/bin/firebase.js"), "emulators:start",
     "--only", "auth", "--project", projectId, "--config", config], {
     cwd: directory, env: { ...process.env, CI: "true", FIREBASE_CLI_DISABLE_UPDATE_CHECK: "true" },
-    stdio: ["ignore", log.fd, log.fd],
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  let diagnostic = "";
+  for (const stream of [authProcess.stdout, authProcess.stderr]) {
+    stream.on("data", chunk => { diagnostic = (diagnostic + chunk).slice(-2500); });
+  }
   const prior = process.env.FIREBASE_AUTH_EMULATOR_HOST;
   let admin, mail;
   const close = async () => {
@@ -48,14 +51,13 @@ export async function startNativeFixtures() {
     if (prior === undefined) delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
     else process.env.FIREBASE_AUTH_EMULATOR_HOST = prior;
     if (authProcess.exitCode === null) { authProcess.kill("SIGINT"); await once(authProcess, "exit"); }
-    await log.close();
     await rm(directory, { recursive: true, force: true });
   };
   try {
     const emulated = "127.0.0.1:" + authPort;
     let ready = false;
     for (let index = 0; index < 120; index++) {
-      if (authProcess.exitCode !== null) throw new Error((await readFile(logPath, "utf8")).slice(-2500));
+      if (authProcess.exitCode !== null) throw new Error("Auth emulator exited: " + diagnostic);
       try {
         if ((await fetch(`http://${emulated}/emulator/v1/projects/${projectId}/config`)).ok) { ready = true; break; }
       } catch {}
