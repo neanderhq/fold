@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { randomUUID } from 'node:crypto';
-import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { mkdtemp, writeFile, rm, mkdir, copyFile, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -62,15 +62,39 @@ async function main() {
     const forms = await json(await context.request.get(`${origin.origin}/api/forms`));
     assert.equal(forms.length, 3); assert.equal(forms.find(f => f.id === FORM).responseCount, 3);
     const capture = process.env.FOLD_CAPTURE_DIRECTORY;
-    if (capture) { await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') }); }
+    if (capture) {
+      await mkdir(join(capture, 'screenshots'), { recursive: true }); await page.screenshot({ path: join(capture, 'thumbnail.png') });
+      await page.getByRole('button', { name: 'New form', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Start your next form', exact: true }).waitFor();
+      await page.screenshot({ path: join(capture, 'screenshots/start-form.png'), animations: 'disabled' });
+      await page.getByRole('button', { name: 'Close', exact: true }).click();
+    }
     await page.goto(`${origin.origin}/forms/${FORM}`);
     await page.getByLabel('Form title', { exact: true }).waitFor();
     assert.equal(await page.getByLabel('Form title', { exact: true }).inputValue(), 'Customer feedback');
-    if (capture) await page.screenshot({ path: join(capture, 'screenshots/editor.png') });
+    if (capture) {
+      await page.screenshot({ path: join(capture, 'screenshots/editor.png'), animations: 'disabled' });
+      await page.getByRole('button', { name: 'Add block', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Add a block', exact: true }).waitFor();
+      await page.screenshot({ path: join(capture, 'screenshots/add-block.png'), animations: 'disabled' });
+      await page.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+      await page.screenshot({ path: join(capture, 'screenshots/appearance.png'), animations: 'disabled' });
+      await page.getByRole('tab', { name: /^Questions/ }).click();
+      await page.getByRole('button', { name: 'Share', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Share your form', exact: true }).waitFor();
+      await page.screenshot({ path: join(capture, 'screenshots/share.png'), animations: 'disabled' });
+      await page.getByRole('button', { name: 'Close', exact: true }).click();
+    }
     await page.goto(`${origin.origin}/forms/${FORM}/responses`);
     await page.getByRole('heading', { name: 'Responses', exact: true }).waitFor();
     await page.getByRole('region', { name: 'Response list', exact: true }).getByRole('button').first().waitFor();
-    if (capture) await page.screenshot({ path: join(capture, 'screenshots/responses.png') });
+    if (capture) {
+      await page.screenshot({ path: join(capture, 'screenshots/responses.png') });
+      await page.getByRole('tab', { name: 'Summary', exact: true }).click();
+      await page.getByRole('region', { name: 'Answer summaries', exact: true }).waitFor();
+      await page.screenshot({ path: join(capture, 'screenshots/summary.png') });
+    }
     const anonymous = await browser.newContext(), publicPage = await anonymous.newPage();
     await publicPage.goto(`${origin.origin}/f/${FORM}`);
     await publicPage.getByRole('heading', { name: 'Customer feedback', exact: true }).waitFor();
@@ -82,6 +106,9 @@ async function main() {
     await run('pnpm', ['db:seed']); await exec('docker', ['restart', name], { timeout: 60000 }); await ready();
     assert.equal((await json(await context.request.get(`${origin.origin}/api/forms/${FORM}`))).draft.title, edited.title);
     assert.equal((await json(await anonymous.request.get(`${origin.origin}/api/public/forms/${FORM}`))).title, draft.title);
+    await page.goto(`${origin.origin}/forms/${FORM}/integrations`);
+    await page.getByRole('status', { name: 'Alert status' }).getByText('Sender unconfigured').waitFor();
+    await page.getByRole('status', { name: 'Sheets status' }).getByText('Google Sheets unconfigured').waitFor();
     await context.close(); await anonymous.close(); await browser.close(); browser = undefined;
     // Existing delivery tests now run against the isolated production image.
     await run(process.execPath, ['scripts/test-foundation.mjs', '--in-process']);
@@ -91,6 +118,34 @@ async function main() {
     const browserEnvironment = { ...process.env, PLAYWRIGHT_MODULE: 'playwright' };
     await run(process.execPath, ['scripts/test-builder-browser.cjs'], { env: browserEnvironment });
     await run(process.execPath, ['scripts/test-response-navigation-browser.cjs'], { env: browserEnvironment });
+    await run(process.execPath, ['scripts/test-editor-browser.cjs'], { env: browserEnvironment });
+    await run(process.execPath, ['scripts/test-product-polish-browser.cjs'], { env: browserEnvironment });
+    await run(process.execPath, ['scripts/test-multi-page-browser.cjs'], { env: browserEnvironment });
+    await run(process.execPath, ['scripts/test-conditional-browser.cjs'], { env: browserEnvironment });
+
+    // Restart the same image with only synthetic provider credentials and a
+    // fixture that intercepts the actual provider HTTP requests before I/O.
+    await exec('docker', ['rm', '--force', name], { timeout: 30000 });
+    const providerDirectory = join(directory, 'provider');
+    await mkdir(providerDirectory);
+    await chmod(providerDirectory, 0o777);
+    await copyFile('scripts/test-delivery-provider.cjs', join(providerDirectory, 'provider.cjs'));
+    await writeFile(join(providerDirectory, 'controls.json'), JSON.stringify({ mail: 'ok', sheets: 'ok', proofs: {} }));
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { format: 'pem', type: 'pkcs8' }, publicKeyEncoding: { format: 'pem', type: 'spki' } });
+    const controlledEnvironment = {
+      ...environment,
+      RESEND_API_KEY: 'synthetic-fold-provider-test',
+      RESPONSE_ALERT_FROM: 'Fold <alerts@example.invalid>',
+      RESPONSE_ALERT_SENDER_VERIFIED: 'true',
+      GOOGLE_SHEETS_SERVICE_EMAIL: 'fold-test@fold-test.iam.gserviceaccount.com',
+      GOOGLE_SHEETS_SERVICE_KEY: privateKey.trim().replaceAll('\n', '\\n'),
+    };
+    await writeFile(bundle, Object.entries(controlledEnvironment).map(([key, value]) => `${key}=${value}`).join('\n') + '\n');
+    await exec('docker', ['run', '--detach', '--name', name, '--mount', `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,
+      '--mount', `type=bind,src=${providerDirectory},dst=/fold-provider-test`,
+      '--env', 'NODE_OPTIONS=--require=/fold-provider-test/provider.cjs', ...networking, image], { timeout: 60000 });
+    await ready();
+    await run(process.execPath, ['scripts/test-delivery-browser.cjs'], { env: { ...browserEnvironment, FOLD_PROVIDER_FIXTURE_DIR: providerDirectory } });
     console.log('PASS: built Fold image, fictional seeded owner/forms/responses, repeat seed preservation, persistent edit after restart, live API and desktop/mobile browser suites');
   } finally {
     await browser?.close(); if (connected) await db.end();
