@@ -1,11 +1,13 @@
-import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
+import { createHmac, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import type { AlertSettings } from "../lib/response-delivery";
 import type { FoldTransaction } from "./db";
 import { resolveAuthBaseURL } from "./auth-base-url";
 import { HttpError } from "./http";
 import { forms, responseSettings } from "./schema";
-import { mailConfigured, sendMail } from "./managed-email";
+import { mailConfigured, type MailMessage } from "./managed-email";
+import { queueMail, storedMail } from "./mail-jobs";
+import { alertEmail } from "./alert-email";
 
 const codeLifetime = 15 * 60 * 1000;
 export function alertConfiguration() {
@@ -20,17 +22,24 @@ export function alertsEnabled(settings: AlertSettings, email: string) {
   return Boolean(settings.enabled && settings.address === email.toLowerCase());
 }
 
-export async function sendResponseAlert(formId: string, responseId: string, email: string) {
-  const url = new URL(`/forms/${formId}/responses?response=${responseId}`, resolveAuthBaseURL());
-  return sendMail({
-    to: email,
-    subject: "New Fold response",
+export function responseAlertMessage(formId: string, responseId: string, email: string): MailMessage | null {
+  const origin = resolveAuthBaseURL();
+  if (!origin || !process.env.FOLD_APP_SECRET) return null;
+  const url = new URL(`/forms/${formId}/responses?response=${responseId}`, origin);
+  const subject = "New Fold response";
+  return {
+    to: email, subject,
     text: `A form has received a new response. Sign in to Fold to view it:\n\n${url.href}`,
-  });
+    html: alertEmail({
+      subject, instruction: "A form has received a new response. Sign in to Fold to view it.",
+      action: { label: "View response", url: url.href },
+      footer: "You enabled new-response alerts in your Fold form’s alert settings.",
+    }),
+  };
 }
 
 type AlertOwner = { id: string; email: string; emailVerified: boolean };
-type AlertUpdate = { settings: AlertSettings; error?: HttpError };
+type AlertUpdate = { settings: AlertSettings; error?: HttpError; mailKey?: string };
 
 export async function changeAlerts(db: FoldTransaction, form: { id: string; workspaceId: string },
   current: AlertSettings, owner: AlertOwner, action: string, value: unknown): Promise<AlertUpdate> {
@@ -49,17 +58,28 @@ export async function changeAlerts(db: FoldTransaction, form: { id: string; work
       .where(and(eq(forms.workspaceId, form.workspaceId), sql`(${responseSettings.alert}->>'requestAt')::bigint > ${now - 60_000}`))
       .limit(1);
     if (recent) throw new HttpError(429, "Wait one minute before requesting another verification code.");
+    const existing = current.challenge;
+    if (existing?.mailKey && existing.address === address && existing.expiresAt > now) {
+      const job = await storedMail(db, existing.mailKey);
+      if (job && ["pending", "unconfirmed", "queued", "uncertain"].includes(job.state)) {
+        return { settings: { ...current, requestAt: now }, mailKey: existing.mailKey };
+      }
+    }
     const code = String(randomInt(10_000_000, 100_000_000));
+    const mailKey = "fold-alert-verify-" + randomUUID();
     const settings: AlertSettings = { ...current, enabled: false, requestAt: now, challenge: {
-      address, digest: verifyDigest(form.id, address, code), attempts: 0, expiresAt: now + codeLifetime,
+      address, digest: verifyDigest(form.id, address, code), attempts: 0, expiresAt: now + codeLifetime, mailKey,
     } };
-    const outcome = await sendMail({
-      to: address, subject: "Verify your Fold alert address",
+    const subject = "Verify your Fold alert address";
+    await queueMail(db, mailKey, {
+      to: address, subject,
       text: `Enter this code in your Fold form’s alert settings: ${code}\n\nThe code expires in 15 minutes.`,
-    });
-    if (outcome === "accepted") return { settings };
-    return { settings: { ...settings, challenge: undefined },
-      error: new HttpError(502, "Unable to send a verification code. Check the sender and try again in one minute.") };
+      html: alertEmail({
+        subject, instruction: "Enter this code in your Fold form’s alert settings.",
+        action: { code }, footer: "The code expires in 15 minutes.",
+      }),
+    }, new Date(now + codeLifetime));
+    return { settings, mailKey };
   }
   if (action !== "alert-confirm" || typeof value !== "string" || !/^\d{8}$/.test(value)) {
     throw new HttpError(400, "Enter the eight-digit verification code.");

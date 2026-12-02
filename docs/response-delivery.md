@@ -5,12 +5,21 @@ Fold sends verification to that owner's address when needed. After enablement,
 a valid new response can send a private link. The message excludes submitted
 answers. Opening the link requires the correct Fold owner session.
 
-Neander supplies the SES sender and configuration. Recent activity distinguishes
-provider acceptance, definite rejection and unconfirmed delivery. A definite
-rejection can be retried. An unconfirmed attempt may already have been accepted,
-so Fold preserves its state and asks the owner to check the inbox. Disabling
-alerts cancels pending or definitively rejected work. Work already handed off
-may still be delivered.
+Neander supplies the managed email API URL and AWS runtime credentials. Fold
+saves the request before sending it with a stable key. Activity distinguishes
+**Queued**, **Accepted by mail provider**, **Delivery failed**, **Send expired**
+and **Send unconfirmed**. Acceptance is the SES acknowledgment. **Check send
+status** reads the saved receipt. If Fold cannot find a receipt for an ambiguous
+request, it can submit the same stored request under the same key while the
+alert is still enabled and in its submit window.
+
+An explicit **Retry delivery** after a definitive SES rejection creates one
+new attempt with the original content. Stale or repeated actions against that
+rejection cannot create another attempt. Neander can make one more provider
+submission when an acknowledgment is missing. Two accepted submissions can
+result in two copies. Disabling alerts stops new sends from Fold. The service
+may still send work it already queued. Previous direct sends with unknown
+acceptance stay in the history without a managed retry action.
 
 Google Sheets sync is paused because Neander does not provide a managed
 Sheets authorization for Fold. Previous mappings and delivery history remain

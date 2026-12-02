@@ -1,5 +1,5 @@
 {
-  "id": "0ee17d64-9de0-4b07-932a-4a5bda0b8c02",
+  "id": "5ecefcdf-254a-4e98-9e30-6475fc2830bc",
   "prevId": "61ccd881-a3ef-4839-9c1e-4e661c86d8de",
   "version": "7",
   "dialect": "postgresql",
@@ -137,6 +137,12 @@
         "detail": {
           "name": "detail",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "alert_payload": {
+          "name": "alert_payload",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -640,12 +646,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "native_uid": {
-          "name": "native_uid",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "email_verified": {
           "name": "email_verified",
           "type": "boolean",
@@ -683,13 +683,6 @@
           "nullsNotDistinct": false,
           "columns": [
             "email"
-          ]
-        },
-        "user_native_uid_unique": {
-          "name": "user_native_uid_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "native_uid"
           ]
         }
       },

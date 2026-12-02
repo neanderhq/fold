@@ -90,6 +90,12 @@ export function DeliverySettings({ id }: { id: string }) {
   </OwnerShell>;
 }
 
+const deliveryLabels = {
+  pending: "Pending", queued: "Queued", accepted: "Accepted by mail provider",
+  rejected: "Delivery failed", expired: "Send expired", failed: "Delivery failed",
+  cancelled: "Cancelled", uncertain: "Send unconfirmed",
+};
+
 export function DeliveryActivity({ id, items, kind, paused = false, busy, onAction }: {
   id: string;
   items: DeliveryRow[];
@@ -105,13 +111,17 @@ export function DeliveryActivity({ id, items, kind, paused = false, busy, onActi
       {items.length === 0 ? <p className="text-muted-foreground">No delivery attempts yet.</p>
         : <ul className="divide-y">{items.map(item => <li key={item.responseId} className="flex flex-wrap items-start justify-between gap-3 py-3">
           <div className="min-w-0 space-y-1">
-            <p className="font-medium">{item.status === "delivered" ? kind === "alert" ? "Accepted by mail provider" : "Synced" : item.status === "failed" ? "Delivery failed" : item.status === "cancelled" ? "Cancelled" : item.status === "uncertain" ? "Send unconfirmed" : paused ? "Paused" : "Pending"}</p>
+            <p className="font-medium">{item.status === "delivered" ? (kind === "alert" ? "Accepted by mail provider" : "Synced")
+              : item.status === "pending" && paused ? "Paused" : deliveryLabels[item.status]}</p>
             {item.detail && <p className="break-words text-muted-foreground">{item.detail}</p>}
             <Link className="text-primary underline" href={`/forms/${id}/responses?response=${item.responseId}`}>Open response</Link>
             <p className="text-xs text-muted-foreground">{new Date(item.updatedAt).toLocaleString()}</p>
           </div>
-          {!paused && (item.status === "pending" || item.status === "failed") &&
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void onAction({ action: "retry", responseId: item.responseId, kind })}>Retry delivery</Button>}
+          {!paused && (kind === "sheets" ? item.status === "pending" || item.status === "failed"
+            : item.canCheckMail && ["pending", "queued", "rejected", "uncertain"].includes(item.status)) &&
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void onAction({ action: "retry", responseId: item.responseId, kind, retryKey: item.retryKey })}>
+              {kind === "alert" && item.status !== "rejected" ? "Check send status" : "Retry delivery"}
+            </Button>}
         </li>)}</ul>}
     </CardContent>
   </Card>;

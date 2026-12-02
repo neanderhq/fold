@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { parseAnswers } from "../lib/form-schema";
 import type { DeliveryKind, DeliveryStatus } from "../lib/response-delivery";
 import { getDb, type FoldTransaction } from "./db";
-import { forms, responseDeliveries, responses, responseSettings, user, workspaces } from "./schema";
+import { forms, mailJobs, responseDeliveries, responses, responseSettings, user, workspaces } from "./schema";
 import { mappingIssue, syncResponse, type SheetsAccess } from "./google-sheets";
 import { HttpError } from "./http";
-import { alertsEnabled, sendResponseAlert } from "./response-alerts";
+import { alertsEnabled, responseAlertMessage } from "./response-alerts";
+import { advanceMail, queueMail, retryRejectedMail, storedMail } from "./mail-jobs";
+import { mailConfigured } from "./managed-email";
+
+const mailWindow = 60 * 60_000;
+const retryWindow = 23 * mailWindow;
 
 async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
   const [owner] = await db.select({ email: user.email }).from(workspaces)
@@ -22,9 +28,22 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
     const [response] = await db.insert(responses).values({ formId, answers, schemaSnapshot: form.published }).returning({ id: responses.id });
     const [settings] = await db.select().from(responseSettings).where(eq(responseSettings.formId, formId));
     const kinds: DeliveryKind[] = [];
-    if (settings?.alert.enabled && alertsEnabled(settings.alert, await currentOwnerEmail(db, form.workspaceId))) kinds.push("alert");
-    if (sheetsAccess && settings?.sheets.connection) kinds.push("sheets");
-    if (kinds.length) await db.insert(responseDeliveries).values(kinds.map(kind => ({ formId, responseId: response.id, kind })));
+    if (settings?.alert.enabled) {
+      const email = await currentOwnerEmail(db, form.workspaceId);
+      if (alertsEnabled(settings.alert, email)) {
+        const message = responseAlertMessage(formId, response.id, email);
+        if (message) {
+          const mailKey = "fold-response-alert-" + response.id;
+          await queueMail(db, mailKey, message, new Date(Date.now() + mailWindow), { responseId: response.id });
+          await db.insert(responseDeliveries).values({ formId, responseId: response.id, kind: "alert", mailKey });
+          kinds.push("alert");
+        }
+      }
+    }
+    if (sheetsAccess && settings?.sheets.connection) {
+      await db.insert(responseDeliveries).values({ formId, responseId: response.id, kind: "sheets" });
+      kinds.push("sheets");
+    }
     return { responseId: response.id, kinds };
   });
 }
@@ -38,12 +57,19 @@ export function cancelDeliveries(db: FoldTransaction, formId: string, kind: Deli
 
 export function recentDeliveries(formId: string) {
   return getDb().select({ responseId: responseDeliveries.responseId, kind: responseDeliveries.kind,
-    status: responseDeliveries.status, detail: responseDeliveries.detail, updatedAt: responseDeliveries.updatedAt })
-    .from(responseDeliveries).where(eq(responseDeliveries.formId, formId))
-    .orderBy(sql`case when ${responseDeliveries.status} in ('pending','failed','uncertain') then 0 else 1 end`, desc(responseDeliveries.updatedAt)).limit(40);
+    status: responseDeliveries.status, detail: responseDeliveries.detail, updatedAt: responseDeliveries.updatedAt,
+    canCheckMail: sql<boolean>`coalesce(${mailJobs.state} <> 'conflict', false)`,
+    retryKey: sql<string | null>`case when ${responseDeliveries.status} = 'rejected' then ${responseDeliveries.mailKey} end` })
+    .from(responseDeliveries).leftJoin(mailJobs, eq(mailJobs.key, responseDeliveries.mailKey)).where(eq(responseDeliveries.formId, formId))
+    .orderBy(sql`case when ${responseDeliveries.status} in ('pending','failed','queued','uncertain','rejected') then 0 else 1 end`, desc(responseDeliveries.updatedAt)).limit(40);
 }
 
-const uncertain = "Mail acceptance is unconfirmed. Check the inbox. Fold won’t resend this alert automatically.";
+const alertDetails = {
+  queued: "Neander queued this alert. The mail provider has not confirmed acceptance.",
+  uncertain: "Mail acceptance is unconfirmed. Neander may try again, which can result in two copies.",
+  rejected: "The mail provider rejected this alert. Fix the issue before choosing Retry delivery.",
+  expired: "The send window closed. You can still open the saved response.",
+} as const;
 
 async function dispatchSheet(formId: string, responseId: string, access: SheetsAccess) {
   return getDb().transaction(async db => {
@@ -71,40 +97,68 @@ async function dispatchSheet(formId: string, responseId: string, access: SheetsA
   });
 }
 
-export async function dispatchDelivery(formId: string, responseId: string, kind: DeliveryKind, sheetsAccess: SheetsAccess | null): Promise<DeliveryStatus | null> {
+export async function dispatchDelivery(formId: string, responseId: string, kind: DeliveryKind,
+  sheetsAccess: SheetsAccess | null, retryKey: string | null = null): Promise<DeliveryStatus | null> {
   if (kind === "sheets") return sheetsAccess ? dispatchSheet(formId, responseId, sheetsAccess) : null;
+  if (!mailConfigured()) return null;
   const db = getDb(), record = and(eq(responseDeliveries.formId, formId),
-    eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, kind));
-  const recipient = await db.transaction(async tx => {
+    eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, "alert"));
+  async function settingsOwner(tx: FoldTransaction) {
     const [settings] = await tx.select().from(responseSettings).where(eq(responseSettings.formId, formId)).for("update");
     const [form] = await tx.select({ workspaceId: forms.workspaceId }).from(forms).where(eq(forms.id, formId));
     if (!settings || !form) return null;
     const email = await currentOwnerEmail(tx, form.workspaceId);
-    if (!alertsEnabled(settings.alert, email)) {
-      await cancelDeliveries(tx, formId, kind);
-      return null;
+    return alertsEnabled(settings.alert, email) ? email : null;
+  }
+  const claim = await db.transaction(async tx => {
+    const email = await settingsOwner(tx);
+    const [row] = await tx.select({ delivery: responseDeliveries, createdAt: responses.createdAt }).from(responseDeliveries)
+      .innerJoin(responses, eq(responses.id, responseDeliveries.responseId)).where(record);
+    // No managed key means a historical direct SES or Resend send. It may
+    // have reached the provider and must never be entered into this queue.
+    const key = row?.delivery.mailKey;
+    if (!key) return null;
+    const job = await storedMail(tx, key);
+    if (!job || ["accepted", "expired", "cancelled", "delivered"].includes(row.delivery.status)) return null;
+    if (job.state === "rejected") {
+      if (retryKey !== job.key || !email || job.recipient.toLowerCase() !== email.toLowerCase() ||
+          Date.now() - row.createdAt.getTime() >= retryWindow) return null;
+      const nextKey = "fold-response-alert-" + randomUUID();
+      if (!await retryRejectedMail(tx, nextKey, job, new Date(Date.now() + mailWindow))) return null;
+      await tx.update(responseDeliveries).set({ mailKey: nextKey, status: "uncertain",
+        detail: alertDetails.uncertain, updatedAt: new Date() }).where(record);
+      await tx.update(mailJobs).set({ state: "unconfirmed" }).where(eq(mailJobs.key, nextKey));
+      return { key: nextKey, firstAttempt: true };
     }
-    // Commit the claim before the network call. A crash after provider acceptance
-    // must not turn an unknown outcome back into a retryable pending job.
-    const [claimed] = await tx.update(responseDeliveries)
-      .set({ status: "uncertain", detail: uncertain, updatedAt: new Date() })
-      .where(and(record, inArray(responseDeliveries.status, ["pending", "failed"]))).returning({ responseId: responseDeliveries.responseId });
-    return claimed ? email : null;
+    if (job.state === "pending") {
+      if (!email || job.recipient.toLowerCase() !== email.toLowerCase()) {
+        await tx.update(responseDeliveries).set({ status: "cancelled", detail: null, updatedAt: new Date() }).where(record);
+        return null;
+      }
+      // Persist possible submission before I/O so opting out or restarting
+      // cannot mistake a lost acknowledgment for a never-attempted send.
+      await tx.update(mailJobs).set({ state: "unconfirmed" }).where(eq(mailJobs.key, key));
+      await tx.update(responseDeliveries).set({ status: "uncertain", detail: alertDetails.uncertain, updatedAt: new Date() }).where(record);
+      return { key, firstAttempt: true };
+    }
+    return { key, firstAttempt: false };
   });
-  if (!recipient) return null;
-  const outcome = await sendResponseAlert(formId, responseId, recipient);
-  if (outcome === "uncertain") return "uncertain";
-  const update: { status: DeliveryStatus; detail: string | null } = outcome === "accepted"
-    ? { status: "delivered", detail: null }
-    : { status: "failed", detail: "The mail provider rejected this alert. Check the sender and retry." };
-  // An opt-out that happened after the claim can only cancel definitive
-  // rejections. Accepted or unknown sends must retain their recorded outcome.
+  if (!claim) return null;
   return db.transaction(async tx => {
-    const [settings] = await tx.select().from(responseSettings).where(eq(responseSettings.formId, formId)).for("update");
-    const result = outcome === "rejected" && (!settings || !alertsEnabled(settings.alert, recipient))
-      ? { status: "cancelled" as const, detail: null } : update;
-    await tx.update(responseDeliveries).set({ ...result, updatedAt: new Date() })
-      .where(and(record, eq(responseDeliveries.status, "uncertain")));
-    return result.status;
+    const email = await settingsOwner(tx);
+    const [current] = await tx.select({ key: responseDeliveries.mailKey }).from(responseDeliveries).where(record);
+    if (current?.key !== claim.key) return null;
+    const job = await storedMail(tx, claim.key);
+    if (!job) return null;
+    const canSubmit = Boolean(email && job.recipient.toLowerCase() === email.toLowerCase());
+    const observed = await advanceMail(tx, claim.key, canSubmit, claim.firstAttempt);
+    if (!observed) return null;
+    const state = observed.state;
+    const status: DeliveryStatus = state === "conflict" || state === "unconfirmed" ? "uncertain" : state;
+    const detail = state === "conflict" ? "The mail service reported a conflicting request. Fold will not submit it again."
+      : state === "unconfirmed" ? "Fold could not confirm that Neander saved this request. Check its status before trying again."
+      : status in alertDetails ? alertDetails[status as keyof typeof alertDetails] : null;
+    await tx.update(responseDeliveries).set({ status, detail, updatedAt: new Date() }).where(record);
+    return status;
   });
 }

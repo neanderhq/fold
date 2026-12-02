@@ -1,13 +1,14 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdirSync } = require("node:fs");
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { Client } = require("pg");
 const { chromium } = require("playwright");
 
 const origin = process.env.FOLD_APP_URL;
-const mail = process.env.FOLD_TEST_SES_ENDPOINT;
+const mail = process.env.NEANDER_EMAIL_API_URL;
+const restartFile = process.env.FOLD_MAIL_RESTART_FILE;
 const database = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
 assert.equal(process.env.DATABASE_URL, database);
 for (const value of [origin, database, mail]) assert.ok(["127.0.0.1", "localhost"].includes(new URL(value).hostname));
@@ -21,9 +22,42 @@ async function setMode(mode) {
   });
   assert.equal(response.status, 204);
 }
+const ledger = () => fetch(mail + "/fixture/requests").then(response => response.json());
+async function settle(key, status) {
+  const response = await fetch(mail + "/fixture/settle", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, status }),
+  });
+  assert.equal(response.status, 204);
+}
 async function events(email, subject) {
   return (await (await fetch(mail + "/fixture/events")).json())
     .filter(item => item.message.to.includes(email) && item.message.subject === subject);
+}
+
+async function resume() {
+  const record = JSON.parse(readFileSync(restartFile, "utf8"));
+  const browser = await chromium.launch();
+  const db = new Client({ connectionString: database });
+  await db.connect();
+  try {
+    const owner = await browser.newContext({ baseURL: origin, storageState: record.session });
+    const retry = () => owner.request.post(record.settingsPath, {
+      headers: { origin }, data: { action: "retry", responseId: record.responseId, kind: "alert" },
+    });
+    const claims = await Promise.all([retry(), retry(), retry()]);
+    assert.ok(claims.every(response => [200, 409].includes(response.status())));
+    const activity = await json(await owner.request.get(record.settingsPath));
+    assert.equal(activity.recent.find(row => row.responseId === record.responseId).status, "accepted");
+    const attempts = (await ledger()).filter(row => row.key === record.key && row.method === "POST");
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[0].body, attempts[1].body);
+    assert.equal((await events(record.ownerEmail, "New Fold response")).filter(item => item.key === record.key).length, 1);
+    console.log("FOLD_EMAIL_RESTART_PASSED: original bytes and key after process restart and concurrent claims");
+  } finally {
+    await db.query('DELETE FROM "user" WHERE email = ANY($1::text[])', [[record.ownerEmail, record.otherEmail]]);
+    await db.end();
+    await browser.close();
+  }
 }
 
 async function main() {
@@ -37,6 +71,7 @@ async function main() {
   const other = await browser.newContext({ baseURL: origin });
   const visitor = await browser.newContext({ baseURL: origin });
   const headers = { origin };
+  let handoff = false;
   try {
     for (const [context, email] of [[owner, ownerEmail], [other, otherEmail]]) {
       await json(await context.request.post("/api/auth/sign-up/email", { headers, data: {
@@ -82,6 +117,7 @@ async function main() {
     await status.getByText("Verification required").waitFor();
     const verify = await events(ownerEmail, "Verify your Fold alert address");
     assert.equal(verify.length, 1);
+    assert.match(verify[0].message.html, /expires in 15 minutes/);
     const code = verify[0].message.text.match(/\b\d{8}\b/)[0];
     await page.getByLabel("Verification code").fill(code === "11111111" ? "22222222" : "11111111");
     await page.getByRole("button", { name: "Verify and enable alerts" }).press("Enter");
@@ -101,10 +137,15 @@ async function main() {
     assert.equal((await submit("")).status(), 400);
     assert.equal((await events(ownerEmail, "New Fold response")).length, 0);
     const accepted = await submitAndFind();
-    await waitFor(accepted.id, "delivered");
+    await waitFor(accepted.id, "queued");
+    const check = async id => json(await perform({ action: "retry", responseId: id, kind: "alert" }));
+    await check(accepted.id);
+    await waitFor(accepted.id, "accepted");
     const firstAlert = (await events(ownerEmail, "New Fold response")).at(-1).message;
     assert.ok(firstAlert.text.includes(`/forms/${form.id}/responses?response=${accepted.id}`));
     assert.ok(!firstAlert.text.includes("Fictional private answer"));
+    assert.ok(firstAlert.html.includes(`href="${origin}/forms/${form.id}/responses?response=${accepted.id}"`));
+    assert.ok(!firstAlert.html.includes("Fictional private answer"));
     assert.equal((await visitor.request.get(formPath + "/responses/" + accepted.id)).status(), 401);
     assert.equal((await other.request.get(formPath + "/responses/" + accepted.id)).status(), 404);
     await json(await perform({ action: "retry", responseId: accepted.id, kind: "alert" }), 409);
@@ -112,27 +153,62 @@ async function main() {
 
     await setMode("rejected");
     const failed = await submitAndFind("Another private response");
-    await waitFor(failed.id, "failed");
+    await waitFor(failed.id, "queued");
+    await check(failed.id);
+    assert.ok((await waitFor(failed.id, "rejected")).retryKey);
     await page.reload();
     await page.getByText("Delivery failed", { exact: true }).waitFor();
     await capture(page, "rejection-phone");
     await setMode("ok");
     await page.getByRole("button", { name: "Retry delivery" }).press("Enter");
     await page.getByRole("button", { name: "Retry delivery" }).waitFor({ state: "hidden" });
-    await waitFor(failed.id, "delivered");
+    await waitFor(failed.id, "queued");
+    await page.getByRole("button", { name: "Check send status" }).press("Enter");
+    await waitFor(failed.id, "accepted");
+    const failedPosts = (await ledger()).filter(row => row.method === "POST" && row.body.includes(failed.id));
+    assert.equal(failedPosts.length, 2);
+    assert.notEqual(failedPosts[0].key, failedPosts[1].key);
+    assert.equal(failedPosts[0].body, failedPosts[1].body);
 
     await setMode("lost");
     const lost = await submitAndFind("Answer still received");
     await waitFor(lost.id, "uncertain");
-    for (let i = 0; i < 10 && (await events(ownerEmail, "New Fold response")).length < 4; i++) await delay(150);
-    assert.equal((await events(ownerEmail, "New Fold response")).length, 4);
-    await setMode("ok");
-    await json(await perform({ action: "retry", responseId: lost.id, kind: "alert" }), 409);
-    assert.equal((await events(ownerEmail, "New Fold response")).length, 4);
+    const key = "fold-response-alert-" + lost.id;
+    for (let i = 0; i < 30 && !(await ledger()).some(row => row.key === key); i++) await delay(100);
+    assert.equal((await check(lost.id)).status, "uncertain");
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === key).length, 1);
     await page.reload();
     await page.getByText("Send unconfirmed", { exact: true }).waitFor();
+    await page.getByText("which can result in two copies", { exact: false }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Retry delivery" }).count(), 0);
     await capture(page, "unconfirmed-phone");
+    await settle(key, "accepted");
+    await check(lost.id);
+    await waitFor(lost.id, "accepted");
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === key).length, 1);
+
+    await setMode("malformed");
+    const malformed = await submitAndFind("Unknown request result");
+    await waitFor(malformed.id, "uncertain");
+    await check(malformed.id);
+    await waitFor(malformed.id, "accepted");
+
+    await setMode("conflict");
+    const conflict = await submitAndFind("Conflicting provider request");
+    await waitFor(conflict.id, "uncertain");
+    for (let i = 0; i < 30 && (await alertState(conflict.id))?.canCheckMail !== false; i++) await delay(100);
+    assert.match((await alertState(conflict.id)).detail, /conflicting request/);
+    assert.equal((await alertState(conflict.id)).canCheckMail, false);
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.body.includes(conflict.id)).length, 1);
+
+    await setMode("expired");
+    const expired = await submitAndFind("Expired provider work");
+    await waitFor(expired.id, "queued");
+    await check(expired.id);
+    await waitFor(expired.id, "expired");
+    await json(await perform({ action: "retry", responseId: expired.id, kind: "alert" }), 409);
+
+    await page.reload();
     await page.getByRole("button", { name: "Disable alerts" }).press("Enter");
     await status.getByText("Alerts off").waitFor();
     await page.reload();
@@ -141,13 +217,27 @@ async function main() {
     assert.equal(await alertState(disabled.id), undefined);
     await page.getByRole("status", { name: "Sheets status" }).getByText("Google Sheets sync paused").waitFor();
     assert.equal((await perform({ action: "sheets-start" })).status(), 409);
-    assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 4);
-    console.log("FOLD_MANAGED_DELIVERY_PASSED: isolated SES inbox, owner scopes, verified opt-in, private links, confirmed rejection/retry, unknown no replay, phone/keyboard, Sheets paused");
+    assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 7);
+    if (restartFile) {
+      await json(await perform({ action: "alert-start" }));
+      await setMode("drop");
+      const dropped = await submitAndFind("Retry across app restart");
+      const droppedKey = "fold-response-alert-" + dropped.id;
+      for (let i = 0; i < 30 && !(await ledger()).some(row => row.key === droppedKey && row.method === "POST"); i++) await delay(100);
+      assert.equal((await ledger()).filter(row => row.key === droppedKey && row.method === "POST").length, 1);
+      const [job] = (await db.query("SELECT state,payload FROM mail_jobs WHERE key=$1", [droppedKey])).rows;
+      assert.equal(job.state, "unconfirmed");
+      assert.ok(job.payload && !job.payload.includes(dropped.id));
+      writeFileSync(restartFile, JSON.stringify({ settingsPath, key: droppedKey, responseId: dropped.id,
+        session: await owner.storageState(), ownerEmail, otherEmail }), { mode: 0o600 });
+      handoff = true;
+    }
+    console.log("FOLD_MANAGED_DELIVERY_PASSED: signed receipts, owner scope, verification, protected link, rejection, expiry, malformed and uncertain outcomes, keyboard and opt-out");
   } finally {
     await setMode("ok");
-    await db.query('DELETE FROM "user" WHERE email = ANY($1::text[])', [[ownerEmail, otherEmail]]);
+    if (!handoff) await db.query('DELETE FROM "user" WHERE email = ANY($1::text[])', [[ownerEmail, otherEmail]]);
     await db.end();
     await browser.close();
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+(process.argv.includes("--resume") ? resume() : main()).catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,4 +1,4 @@
-// Official Auth emulator and a loopback SES protocol fixture. No cloud accounts.
+// Official Auth emulator and a loopback managed email API fixture. No cloud accounts.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -68,33 +68,60 @@ export async function startNativeFixtures() {
     admin = initializeApp({ projectId }, projectId);
     const manager = getAuth(admin).tenantManager();
     const tenant = await manager.createTenant({ displayName: "Fold isolated verification", emailSignInConfig: { enabled: true, passwordRequired: true } });
-    const events = [];
+    const events = [], requests = [], receipts = new Map();
     let mode = "ok";
+    const write = (response, status, data) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
     mail = createServer(async (request, response) => {
-      if (request.url === "/fixture/events" && request.method === "GET") {
-        return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(events));
-      }
+      if (request.url === "/fixture/events") return write(response, 200, events);
+      if (request.url === "/fixture/requests") return write(response, 200, requests);
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      const data = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+      const body = Buffer.concat(chunks).toString();
+      const data = JSON.parse(body || "{}");
       if (request.url === "/fixture/mode" && request.method === "POST") {
         mode = data.mode;
         return response.writeHead(204).end();
       }
-      if (request.url !== "/v2/email/outbound-emails" || request.method !== "POST") return response.writeHead(404).end();
-      assert.match(request.headers.authorization ?? "", /AWS4-HMAC-SHA256 Credential=fold-test-only\//);
-      assert.equal(data.ConfigurationSetName, "fold-test-configuration");
-      assert.equal(data.FromEmailAddress, "Fold <fold-test@example.invalid>");
-      const id = randomUUID();
-      const message = { to: data.Destination.ToAddresses, subject: data.Content.Simple.Subject.Data, text: data.Content.Simple.Body.Text.Data };
-      const action = message.subject === "New Fold response" ? mode : "ok";
-      events.push({ message, outcome: action === "rejected" ? "rejected" : "accepted" });
-      if (action === "lost") return request.socket.destroy();
-      if (action === "rejected") {
-        return response.writeHead(400, { "content-type": "application/json", "x-amzn-requestid": id })
-          .end(JSON.stringify({ __type: "MessageRejected", message: "Synthetic rejection" }));
+      if (request.url === "/fixture/settle" && request.method === "POST") {
+        const saved = receipts.get(data.key);
+        assert.ok(saved);
+        saved.receipt = data.status === "accepted" ? { status: "accepted", provider_message_id: randomUUID() } : { status: data.status };
+        return response.writeHead(204).end();
       }
-      return response.writeHead(200, { "content-type": "application/json", "x-amzn-requestid": id }).end(JSON.stringify({ MessageId: id }));
+      const [, key] = /^\/v1\/send\/([A-Za-z0-9._:~-]+)$/.exec(request.url) ?? [];
+      const isRead = request.method === "GET" && key;
+      if (!isRead && (request.url !== "/v1/send" || request.method !== "POST")) return write(response, 404, {});
+      const signature = request.headers.authorization ?? "";
+      assert.match(signature, /AWS4-HMAC-SHA256 Credential=fold-test-only\/\d{8}\/us-east-1\/execute-api\/aws4_request/);
+      if (isRead) {
+        requests.push({ method: "GET", key });
+        const saved = receipts.get(key);
+        return write(response, saved ? 200 : 404, saved?.receipt ?? {});
+      }
+      const sendKey = request.headers["idempotency-key"];
+      assert.match(sendKey, /^fold-[A-Za-z0-9-]+$/);
+      assert.match(signature, /SignedHeaders=[^,]*idempotency-key/);
+      assert.match(data.to, /@/);
+      assert.equal(typeof data.subject, "string");
+      assert.equal(typeof data.text, "string");
+      assert.equal(typeof data.html, "string");
+      assert.deepEqual(Object.keys(data).sort(), ["html", "subject", "text", "to"]);
+      requests.push({ method: "POST", key: sendKey, body });
+      const prior = receipts.get(sendKey);
+      if (prior) return prior.body === body ? write(response, 200, prior.receipt) : write(response, 409, {});
+      const action = mode;
+      if (action === "drop") return request.socket.destroy();
+      if (action === "conflict") return write(response, 409, {});
+      const receipt = action === "rejected" ? { status: "rejected", error_code: "MessageRejected" }
+        : action === "lost" ? { status: "uncertain", retry_at: Math.floor(Date.now() / 1000) + 120 }
+        : action === "queued" ? { status: "queued" }
+        : action === "expired" ? { status: "expired" }
+        : { status: "accepted", provider_message_id: randomUUID() };
+      receipts.set(sendKey, { body, receipt });
+      events.push({ key: sendKey, message: { ...data, to: [data.to] }, status: receipt.status });
+      if (action === "lost") return request.socket.destroy();
+      if (action === "malformed") return write(response, 200, { status: "accepted" });
+      return write(response, 202, { status: "queued" });
     });
     const mailPort = await listen(mail);
     const address = "http://127.0.0.1:" + mailPort;
@@ -102,11 +129,10 @@ export async function startNativeFixtures() {
       NEANDER_AUTH_PROJECT_ID: projectId, NEANDER_AUTH_TENANT_ID: tenant.tenantId,
       NEANDER_AUTH_API_KEY: "fold-emulator-only", FIREBASE_AUTH_EMULATOR_HOST: emulated,
       AWS_REGION: "us-east-1", AWS_ACCESS_KEY_ID: "fold-test-only", AWS_SECRET_ACCESS_KEY: "fold-test-only",
-      AWS_SES_CONFIGURATION_SET: "fold-test-configuration", NEANDER_EMAIL_FROM: "Fold <fold-test@example.invalid>",
-      FOLD_TEST_SES_ENDPOINT: address,
+      NEANDER_EMAIL_API_URL: address,
     };
     const host = process.platform === "darwin" ? "host.docker.internal" : "127.0.0.1";
     return { environment, runtimeEnvironment: { ...environment, FIREBASE_AUTH_EMULATOR_HOST: `${host}:${authPort}`,
-      FOLD_TEST_SES_ENDPOINT: `http://${host}:${mailPort}` }, mail: address, close };
+      NEANDER_EMAIL_API_URL: `http://${host}:${mailPort}` }, mail: address, close };
   } catch (error) { await close(); throw error; }
 }

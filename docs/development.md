@@ -30,7 +30,7 @@ workspace as a fixture. `pnpm db:migrate` applies committed migrations using
 
 Use Drizzle migrations for the app-owned profile and session schema. Neander
 provisions provider identity outside the app. Test against the official
-Auth emulator and loopback SES fixture using the production verification entry
+Auth emulator and loopback managed email API fixture using the production verification entry
 point. Migrations run separately from image build/startup. Read the
 [deployment contract](deployment-contract.md) and installed Next.js docs
 before changing these boundaries.

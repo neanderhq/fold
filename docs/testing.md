@@ -23,7 +23,7 @@ app, fictional seeds, owner login, private/public form behavior, persistent edit
 and the browser regression suites. It separately runs the first creator and
 anonymous respondent on a newly migrated empty database, then exercises a real
 pre-port migration and restart on populated data. CI provisions Chromium and
-uses the official Firebase Auth emulator and a fictional SES endpoint. Keep the production suite's actual coverage
+uses the official Firebase Auth emulator and a fictional managed email API endpoint. Keep the production suite's actual coverage
 and its recorded results separate from these instructions.
 
 ## Isolated runtime verification
@@ -38,7 +38,7 @@ See `.github/workflows/check.yml` for executable setup.
 
 Existing builder/foundation/recovery tests remain under `scripts/`. They use
 fictional owners or isolated database schemas and clean up only their own records.
-The recovery suite uses real native emulator action codes and a loopback SES inbox. It never sends real email.
+The recovery suite uses real native emulator action codes and a loopback managed email inbox. It never sends real email.
 Browser screenshots/reports belong in ignored `.cache/` unless deliberately
 reviewed, sanitized and committed as the template gallery.
 

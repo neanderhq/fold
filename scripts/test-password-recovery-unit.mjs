@@ -22,7 +22,13 @@ test("recovery email uses the provided first-party link safely", () => {
   assert.match(email.text, /works once/);
 });
 test("Neander mail declines without managed runtime bindings", async () => {
-  const { mailConfigured, sendMail } = await import("../server/managed-email.ts");
+  const { mailConfigured, mailRequest, parseMailReceipt } = await import("../server/managed-email.ts");
   assert.equal(mailConfigured(), false);
-  assert.equal(await sendMail({ to: "fictional@example.invalid", subject: "Fold", text: "Ignored" }), "rejected");
+  assert.deepEqual(await mailRequest("fold-fixture", "{}"), { status: "unavailable" });
+  assert.deepEqual(parseMailReceipt({ status: "queued" }), { status: "queued" });
+  assert.equal(parseMailReceipt({ status: "accepted" }), null);
+  assert.deepEqual(parseMailReceipt({ status: "accepted", provider_message_id: "mail-1" }),
+    { status: "accepted", provider_message_id: "mail-1" });
+  assert.deepEqual(parseMailReceipt({ status: "uncertain", retry_at: 123 }), { status: "uncertain", retry_at: 123 });
+  assert.equal(parseMailReceipt({ status: "uncertain", retry_at: "invalid" }), null);
 });

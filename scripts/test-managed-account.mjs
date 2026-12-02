@@ -5,7 +5,7 @@ import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import pg from "pg";
 
-const { FOLD_APP_URL: origin, FOLD_TEST_SES_ENDPOINT: mail, DATABASE_URL: connectionString,
+const { FOLD_APP_URL: origin, NEANDER_EMAIL_API_URL: mail, DATABASE_URL: connectionString,
   FIREBASE_AUTH_EMULATOR_HOST: emulator, NEANDER_AUTH_PROJECT_ID: projectId, NEANDER_AUTH_TENANT_ID: tenantId } = process.env;
 for (const url of [origin, mail, connectionString, `http://${emulator}`]) {
   assert.ok(["127.0.0.1", "localhost"].includes(new URL(url).hostname), "Use only isolated fixtures.");
@@ -66,6 +66,12 @@ try {
   const message = await delivery();
   const link = new URL(message.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.origin, origin);
+  assert.ok(message.html.includes(link.href));
+  assert.match(message.html, /works once/);
+  const [job] = (await db.query("SELECT state,payload FROM mail_jobs WHERE recipient=$1 AND scope=$2",
+    [email, "recovery:" + user.id])).rows;
+  assert.equal(job.state, "queued");
+  assert.equal(job.payload, null);
   assert.equal(link.pathname, "/reset-password");
   assert.equal(link.search, "");
   const code = new URLSearchParams(link.hash.slice(1)).get("token");

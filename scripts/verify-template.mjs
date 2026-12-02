@@ -116,7 +116,7 @@ async function main() {
     const legacy = await temporaryDb("legacy"), old = join(directory, "pre-port");
     await mkdir(join(old, "drizzle", "meta"), { recursive: true });
     const journal = JSON.parse(await readFile("drizzle/meta/_journal.json", "utf8"));
-    journal.entries = journal.entries.filter(entry => entry.idx < 4);
+    journal.entries = journal.entries.filter(entry => entry.idx < 5);
     for (const entry of journal.entries) await copyFile(`drizzle/${entry.tag}.sql`, join(old, "drizzle", entry.tag + ".sql"));
     await writeFile(join(old, "drizzle", "meta", "_journal.json"), JSON.stringify(journal));
     await run(process.execPath, [migrate], { env: fixtureEnv(legacy), cwd: old });
@@ -129,8 +129,13 @@ async function main() {
       const field = "f01d0000-0000-4000-8000-000000000101";
       const sheet = { connection: { title: "Fictional archival sheet", spreadsheetId: "fictional-sheet-1234", sheetId: 1,
         fields: [{ id: field, label: "Your name", type: "short_text" }] } };
-      await previous.query("INSERT INTO response_settings(form_id,sheets) VALUES($1,$2)", [FORM, sheet]);
-      await previous.query("INSERT INTO response_deliveries(form_id,response_id,kind,status) VALUES($1,$2,'alert','failed'),($1,$2,'sheets','pending')", [FORM, answer.id]);
+      const alerted = { address: "owner@fold.test", enabled: true, challenge: { address: "obsolete@example.invalid" } };
+      await previous.query("INSERT INTO response_settings(form_id,sheets,alert) VALUES($1,$2,$3)", [FORM, sheet, alerted]);
+      await previous.query("INSERT INTO response_deliveries(form_id,response_id,kind,status,alert_payload) VALUES($1,$2,'alert','failed',$3),($1,$2,'sheets','pending',null)",
+        [FORM, answer.id, { format: "plain", message: { to: "owner@fold.test", text: "Fictional older payload" } }]);
+      const [earlier] = (await previous.query("SELECT id FROM responses WHERE form_id=$1 AND id<>$2 ORDER BY id LIMIT 1", [FORM, answer.id])).rows;
+      await previous.query("INSERT INTO response_deliveries(form_id,response_id,kind,status,detail) VALUES($1,$2,'alert','uncertain','Previous direct SES acceptance unconfirmed')",
+        [FORM, earlier.id]);
       await run(process.execPath, [migrate], { env: fixtureEnv(legacy) });
       await start(legacy);
       const check = await browser.newContext();
@@ -149,8 +154,19 @@ async function main() {
       assert.deepEqual(settings.sheets.connection, sheet.connection);
       assert.equal(settings.sheets.shareWith, null);
       assert.equal(settings.sheets.code, null);
-      assert.equal(settings.recent.find(row => row.kind === "alert").status, "uncertain");
+      const oldAlert = settings.recent.find(row => row.responseId === answer.id && row.kind === "alert");
+      const directAlert = settings.recent.find(row => row.responseId === earlier.id && row.kind === "alert");
+      assert.equal(oldAlert.status, "uncertain");
+      assert.equal(directAlert.status, "uncertain");
+      assert.match(directAlert.detail, /direct SES/);
       const action = data => check.request.post(privatePath + "/integrations", { headers: { origin: origin.origin }, data });
+      assert.equal(settings.alert.enabled, true);
+      assert.equal(settings.alert.awaitingCode, false);
+      assert.equal(oldAlert.canCheckMail, false);
+      assert.equal(directAlert.canCheckMail, false);
+      await json(await action({ action: "retry", responseId: answer.id, kind: "alert" }), 409);
+      await json(await action({ action: "retry", responseId: earlier.id, kind: "alert" }), 409);
+      assert.equal((await previous.query("SELECT count(*)::int AS n FROM mail_jobs")).rows[0].n, 0);
       const screenshots = process.env.FOLD_CAPTURE_DIRECTORY;
       if (screenshots) {
         const file = join(screenshots, "screenshots");
@@ -205,9 +221,13 @@ async function main() {
     await run(process.execPath, ["scripts/test-builder.mjs", `--origin=${origin.origin}`], { env });
     await run(process.execPath, ["scripts/test-managed-account.mjs"], { env });
     await run(process.execPath, ["scripts/test-sheets.mjs"], { env });
-    for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional", "delivery"]) {
+    for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional"]) {
       await run(process.execPath, [`scripts/test-${suite}-browser.cjs`], { env });
     }
+    const mailEnv = { ...env, FOLD_MAIL_RESTART_FILE: join(directory, "mail-restart.json") };
+    await run(process.execPath, ["scripts/test-delivery-browser.cjs"], { env: mailEnv });
+    await stop(); await start(databaseUrl);
+    await run(process.execPath, ["scripts/test-delivery-browser.cjs", "--resume"], { env: mailEnv });
     console.log("PASS: Fold production runtime, managed fixtures, empty first use, historical upgrade, separate seed and restart, and desktop/mobile suites");
   } finally {
     await browser?.close();

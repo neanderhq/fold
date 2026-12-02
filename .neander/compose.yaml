@@ -42,6 +42,11 @@ x-neander:
       source: generated
       provider: null
       generator: opaque-random
+    - service: web
+      name: NEANDER_EMAIL_API_URL
+      required: false
+      source: provisioned
+      provider: SES
   probes:
     - path: /api/health
       success_status_range: 2xx

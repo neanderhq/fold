@@ -19,6 +19,9 @@ class DeploymentExamplesTests(unittest.TestCase):
         requirements = {item['name']: item for item in metadata['environment']}
         self.assertEqual(metadata['contract_version'], 2)
         self.assertEqual(metadata['managed_services'], {'web': ['auth', 'email']})
+        self.assertEqual(requirements.pop('NEANDER_EMAIL_API_URL'), {
+            'service': 'web', 'name': 'NEANDER_EMAIL_API_URL', 'required': False, 'source': 'provisioned', 'provider': 'SES',
+        })
         self.assertEqual(set(requirements), {'DATABASE_URL', 'FOLD_APP_URL', 'FOLD_APP_SECRET', 'DEMO_PASSWORD'})
         self.assertEqual(requirements['DATABASE_URL']['provider'], 'Neon')
         self.assertEqual(requirements['FOLD_APP_URL']['binding'], 'public_origin')

@@ -1,36 +1,79 @@
-import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { defaultProvider } from "@aws-sdk/credential-provider-node";
+import { Hash } from "@smithy/core/serde";
+import { HttpRequest } from "@smithy/core/transport";
+import { SignatureV4 } from "@smithy/signature-v4";
 import { resolveAuthBaseURL } from "./auth-base-url";
 
-export function mailConfigured() {
-  return Boolean(process.env.AWS_REGION && process.env.AWS_SES_CONFIGURATION_SET && process.env.NEANDER_EMAIL_FROM && resolveAuthBaseURL());
+export type MailMessage = { to: string; subject: string; text: string; html: string };
+export type MailReceipt =
+  | { status: "queued" | "expired" }
+  | { status: "accepted"; provider_message_id: string }
+  | { status: "uncertain"; retry_at?: number }
+  | { status: "rejected"; error_code: string };
+type MailReply = MailReceipt | { status: "missing" | "conflict" | "unavailable" };
+
+const credentials = defaultProvider();
+
+function emailEndpoint() {
+  const origin = resolveAuthBaseURL();
+  if (!process.env.AWS_REGION || !process.env.FOLD_APP_SECRET || !origin) return null;
+  try {
+    const url = new URL(process.env.NEANDER_EMAIL_API_URL ?? "");
+    const fixture = url.protocol === "http:" && Boolean(url.port) &&
+      ["localhost", "127.0.0.1", "host.docker.internal"].includes(url.hostname) &&
+      ["localhost", "127.0.0.1"].includes(new URL(origin).hostname);
+    return (url.protocol === "https:" || fixture) && !url.username && !url.password && !url.search && !url.hash ? url : null;
+  } catch {
+    return null;
+  }
 }
 
-type Message = { to: string; subject: string; text: string; html?: string };
-export type MailOutcome = "accepted" | "rejected" | "uncertain";
+export const mailConfigured = () => Boolean(emailEndpoint());
 
-export async function sendMail(message: Message): Promise<MailOutcome> {
-  if (!mailConfigured()) return "rejected";
-  const fixture = process.env.FOLD_TEST_SES_ENDPOINT;
-  if (fixture && (!/^http:\/\/(127\.0\.0\.1|localhost|host\.docker\.internal):\d+$/.test(fixture) ||
-      !["localhost", "127.0.0.1"].includes(new URL(resolveAuthBaseURL()!).hostname))) return "rejected";
-  const client = new SESv2Client({ region: process.env.AWS_REGION, maxAttempts: 1, endpoint: fixture });
-  try {
-    const result = await client.send(new SendEmailCommand({
-      FromEmailAddress: process.env.NEANDER_EMAIL_FROM,
-      ConfigurationSetName: process.env.AWS_SES_CONFIGURATION_SET,
-      Destination: { ToAddresses: [message.to] },
-      Content: { Simple: {
-        Subject: { Data: message.subject, Charset: "UTF-8" },
-        Body: { Text: { Data: message.text, Charset: "UTF-8" },
-          ...(message.html ? { Html: { Data: message.html, Charset: "UTF-8" } } : {}) },
-      } },
-    }), { abortSignal: AbortSignal.timeout(10_000) });
-    return result.MessageId ? "accepted" : "uncertain";
-  } catch (error) {
-    const metadata = (error as { $metadata?: { httpStatusCode?: number; requestId?: string } }).$metadata;
-    const status = metadata?.httpStatusCode;
-    return metadata?.requestId && status && status >= 400 && status < 500 && status !== 408 ? "rejected" : "uncertain";
-  } finally {
-    client.destroy();
+export function parseMailReceipt(value: unknown): MailReceipt | null {
+  if (!value || typeof value !== "object" || !("status" in value)) return null;
+  switch (value.status) {
+    case "queued":
+    case "expired":
+      return { status: value.status };
+    case "accepted":
+      return "provider_message_id" in value && typeof value.provider_message_id === "string" && value.provider_message_id
+        ? { status: value.status, provider_message_id: value.provider_message_id } : null;
+    case "rejected":
+      return "error_code" in value && typeof value.error_code === "string" && value.error_code
+        ? { status: value.status, error_code: value.error_code } : null;
+    case "uncertain":
+      return "retry_at" in value
+        ? typeof value.retry_at === "number" && Number.isSafeInteger(value.retry_at) && value.retry_at > 0
+          ? { status: value.status, retry_at: value.retry_at } : null
+        : { status: value.status };
+    default:
+      return null;
   }
+}
+
+export async function mailRequest(key: string, body?: string): Promise<MailReply> {
+  const endpoint = emailEndpoint(), region = process.env.AWS_REGION;
+  if (!endpoint || !region) return { status: "unavailable" };
+  const method = body === undefined ? "GET" : "POST";
+  endpoint.pathname = endpoint.pathname.replace(/\/$/, "") + "/v1/send" + (method === "GET" ? "/" + encodeURIComponent(key) : "");
+  try {
+    const signer = new SignatureV4({ credentials, region, service: "execute-api", sha256: Hash.bind(null, "sha256") });
+    const request = await signer.sign(new HttpRequest({
+      method, protocol: endpoint.protocol, hostname: endpoint.hostname,
+      port: endpoint.port ? Number(endpoint.port) : undefined,
+      path: endpoint.pathname, body, headers: {
+        host: endpoint.host,
+        ...(method === "POST" ? { "content-type": "application/json", "idempotency-key": key } : {}),
+      },
+    }));
+    const response = await fetch(endpoint, { method, body, headers: request.headers,
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) });
+    if (method === "GET" && response.status === 404) return { status: "missing" };
+    if (method === "POST" && response.status === 409) return { status: "conflict" };
+    if (response.status !== 200 && !(method === "POST" && response.status === 202)) return { status: "unavailable" };
+    const receipt = parseMailReceipt(await response.json());
+    if (receipt && (response.status !== 202 || receipt.status === "queued")) return receipt;
+  } catch { /* Transport and malformed responses cannot establish a provider rejection. */ }
+  return { status: "unavailable" };
 }

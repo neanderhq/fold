@@ -1,9 +1,11 @@
-import { eq } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { resolveAuthBaseURL } from "./auth-base-url";
 import { HttpError } from "./http";
 import { identityRequest, tenantAuth } from "./managed-identity";
-import { mailConfigured, sendMail } from "./managed-email";
+import { mailConfigured } from "./managed-email";
+import { advanceMail, queueMail, recentRecoveryMail } from "./mail-jobs";
 import { session, user } from "./schema";
 
 export const RESET_CONFIRMATION = "If an account exists for that email, a reset link will be sent.";
@@ -44,7 +46,7 @@ export function resetEmail(url: string) {
         <p style="margin:16px 0 0;color:#52525b;font-size:14px;line-height:1.6">${expiry}</p>
       </td></tr>
       <tr><td style="padding:28px 0 0">
-        <p style="margin:0 0 32px;font-size:14px;line-height:1.6"><a href="${link}" style="color:#2563eb;text-decoration:underline">If the button doesn’t work, open the reset page.</a></p>
+        <p style="margin:0 0 32px;font-size:14px;line-height:1.6"><a href="${link}" style="display:inline-block;padding:12px 0;line-height:20px;color:#2563eb;text-decoration:underline">If the button doesn’t work, open the reset page.</a></p>
         <p style="margin:0;color:#52525b;font-size:14px;line-height:1.6">${ignore}</p>
       </td></tr>
     </table>
@@ -57,17 +59,27 @@ export function resetEmail(url: string) {
 
 
 export async function requestRecovery(email: string) {
-  const [profile] = await getDb().select({ nativeUid: user.nativeUid }).from(user).where(eq(user.email, email));
+  const db = getDb();
+  const [profile] = await db.select({ id: user.id, nativeUid: user.nativeUid }).from(user).where(eq(user.email, email));
   if (!profile?.nativeUid) return;
   const native = tenantAuth();
   const account = await native.getUser(profile.nativeUid);
   if (account.disabled || account.email?.toLowerCase() !== email) return;
-  const providerLink = new URL(await native.generatePasswordResetLink(email));
-  const code = providerLink.searchParams.get("oobCode");
-  if (!code) throw new Error("Recovery action was unavailable.");
-  const link = new URL("/reset-password", resolveAuthBaseURL()!);
-  link.hash = new URLSearchParams({ token: code }).toString();
-  if (await sendMail({ to: email, ...resetEmail(link.href) }) !== "accepted") throw new Error("Recovery email was not confirmed.");
+  const scope = "recovery:" + profile.id;
+  const key = await db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${scope}))`);
+    const recent = await recentRecoveryMail(tx, scope);
+    if (recent) return recent;
+    const providerLink = new URL(await native.generatePasswordResetLink(email));
+    const code = providerLink.searchParams.get("oobCode");
+    if (!code) throw new Error("Recovery action was unavailable.");
+    const link = new URL("/reset-password", resolveAuthBaseURL()!);
+    link.hash = new URLSearchParams({ token: code }).toString();
+    const key = "fold-password-reset-" + randomUUID();
+    await queueMail(tx, key, { to: email, ...resetEmail(link.href) }, new Date(Date.now() + 15 * 60_000), { scope });
+    return key;
+  });
+  await db.transaction(tx => advanceMail(tx, key));
 }
 
 export async function confirmRecovery(token: unknown, password: unknown) {

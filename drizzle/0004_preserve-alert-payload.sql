@@ -1,0 +1,1 @@
+ALTER TABLE "response_deliveries" ADD COLUMN "alert_payload" jsonb;

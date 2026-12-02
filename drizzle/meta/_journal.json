@@ -33,8 +33,15 @@
     {
       "idx": 4,
       "version": "7",
-      "when": 1796087530017,
-      "tag": "0004_managed-owner-identity",
+      "when": 1796118133391,
+      "tag": "0004_preserve-alert-payload",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796213164139,
+      "tag": "0005_managed-email-jobs",
       "breakpoints": true
     }
   ]
