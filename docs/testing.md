@@ -52,6 +52,12 @@ captures. In a local environment with Docker unavailable, the same suite may be
 run against the freshly built Next standalone server with
 `pnpm test:production --standalone`. CI still requires the Docker runtime.
 
+The delivery browser suite measures the response-alert actions in all five
+viewport sizes, exercises keyboard and touch activation, and scans both alert
+states with axe-core. Set `FOLD_ALERT_ACTION_EVIDENCE` to an ignored output
+directory before running the built-runtime suite to save the viewport PNGs,
+hit-test measurements, and axe results.
+
 ## Editor workflow regressions
 
 `scripts/test-editor-browser.cjs` runs against the actual local built app and an

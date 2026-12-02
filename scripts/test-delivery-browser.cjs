@@ -5,6 +5,7 @@ const { join } = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { Client } = require("pg");
 const { chromium } = require("playwright");
+const { verifyAlertAction } = require("./verify-alert-action.cjs");
 
 const origin = process.env.FOLD_APP_URL;
 const mail = process.env.NEANDER_EMAIL_API_URL;
@@ -67,7 +68,7 @@ async function main() {
   const run = randomUUID();
   const ownerEmail = `alerts-${run}@example.invalid`;
   const otherEmail = `elsewhere-${run}@example.invalid`;
-  const owner = await browser.newContext({ baseURL: origin, viewport: { width: 375, height: 812 } });
+  const owner = await browser.newContext({ baseURL: origin, viewport: { width: 375, height: 812 }, hasTouch: true });
   const other = await browser.newContext({ baseURL: origin });
   const visitor = await browser.newContext({ baseURL: origin });
   const headers = { origin };
@@ -161,11 +162,16 @@ async function main() {
     await page.reload();
     await page.getByText("Delivery failed", { exact: true }).waitFor();
     await capture(page, "rejection-phone");
+    await verifyAlertAction(page, "Retry delivery", "rejected");
     await setMode("ok");
     await page.getByRole("button", { name: "Retry delivery" }).press("Enter");
     await page.getByRole("button", { name: "Retry delivery" }).waitFor({ state: "hidden" });
     await waitFor(failed.id, "queued");
-    await page.getByRole("button", { name: "Check send status" }).press("Enter");
+    const queuedAction = page.getByRole("button", { name: "Check send status", exact: true });
+    await queuedAction.evaluate(button => button.scrollIntoView({ block: "center" }));
+    const queuedBox = await queuedAction.boundingBox();
+    assert.ok(queuedBox);
+    await page.touchscreen.tap(queuedBox.x + queuedBox.width / 2, queuedBox.y - 4);
     await waitFor(failed.id, "accepted");
     const failedPosts = (await ledger()).filter(row => row.method === "POST" && row.body.includes(failed.id));
     assert.equal(failedPosts.length, 2);
@@ -184,8 +190,9 @@ async function main() {
     await page.getByText("which can result in two copies", { exact: false }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Retry delivery" }).count(), 0);
     await capture(page, "unconfirmed-phone");
+    await verifyAlertAction(page, "Check send status", "unconfirmed");
     await settle(key, "accepted");
-    await check(lost.id);
+    await page.getByRole("button", { name: "Check send status", exact: true }).press("Enter");
     await waitFor(lost.id, "accepted");
     assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === key).length, 1);
 
@@ -250,6 +257,7 @@ async function main() {
       handoff = true;
     }
     console.log("FOLD_MANAGED_DELIVERY_PASSED: signed receipts, owner scope, verification, protected link, rejection, expiry, malformed and uncertain outcomes, keyboard and opt-out");
+    console.log("FOLD_ALERT_ACTIONS_PASSED: ten viewport/state checks, 44px hit targets, Tab and Enter, touch and axe");
   } finally {
     await setMode("ok");
     if (!handoff) await db.query('DELETE FROM "user" WHERE email = ANY($1::text[])', [[ownerEmail, otherEmail]]);

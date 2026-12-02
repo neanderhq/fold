@@ -119,7 +119,9 @@ export function DeliveryActivity({ id, items, kind, paused = false, busy, onActi
           </div>
           {!paused && (kind === "sheets" ? item.status === "pending" || item.status === "failed"
             : item.canCheckMail && ["pending", "queued", "rejected", "uncertain"].includes(item.status)) &&
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void onAction({ action: "retry", responseId: item.responseId, kind, retryKey: item.retryKey })}>
+            <Button size="sm" variant="outline" disabled={busy}
+              className={kind === "alert" ? "relative min-w-11 before:absolute before:inset-x-0 before:-inset-y-2" : undefined}
+              onClick={() => void onAction({ action: "retry", responseId: item.responseId, kind, retryKey: item.retryKey })}>
               {kind === "alert" && item.status !== "rejected" ? "Check send status" : "Retry delivery"}
             </Button>}
         </li>)}</ul>}
