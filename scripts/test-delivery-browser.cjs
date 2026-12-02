@@ -210,16 +210,31 @@ async function main() {
     await waitFor(expired.id, "expired");
     await json(await perform({ action: "retry", responseId: expired.id, kind: "alert" }), 409);
 
+    await setMode("rejected");
+    const unretired = await submitAndFind("Definitively rejected before opt-out");
+    await waitFor(unretired.id, "queued");
+    await check(unretired.id);
+    await waitFor(unretired.id, "rejected");
+    await setMode("queued");
+    const platformQueued = await submitAndFind("Already queued before opt-out");
+    await waitFor(platformQueued.id, "queued");
     await page.reload();
     await page.getByRole("button", { name: "Disable alerts" }).press("Enter");
     await status.getByText("Alerts off").waitFor();
     await page.reload();
     await status.getByText("Alerts off").waitFor();
+    await waitFor(unretired.id, "cancelled");
+    await waitFor(platformQueued.id, "queued");
+    const queuedKey = "fold-response-alert-" + platformQueued.id;
+    await settle(queuedKey, "accepted");
+    await check(platformQueued.id);
+    await waitFor(platformQueued.id, "accepted");
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === queuedKey).length, 1);
     const disabled = await submitAndFind("Response after opt-out");
     assert.equal(await alertState(disabled.id), undefined);
     await page.getByRole("status", { name: "Sheets status" }).getByText("Google Sheets sync paused").waitFor();
     assert.equal((await perform({ action: "sheets-start" })).status(), 409);
-    assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 7);
+    assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 9);
     if (restartFile) {
       await json(await perform({ action: "alert-start" }));
       await setMode("drop");

@@ -52,7 +52,7 @@ export function cancelDeliveries(db: FoldTransaction, formId: string, kind: Deli
   return db.update(responseDeliveries)
     .set({ status: "cancelled", detail: null, updatedAt: new Date() })
     .where(and(eq(responseDeliveries.formId, formId), eq(responseDeliveries.kind, kind),
-      inArray(responseDeliveries.status, ["pending", "failed"])));
+      inArray(responseDeliveries.status, kind === "alert" ? ["pending", "failed", "rejected"] : ["pending", "failed"])));
 }
 
 export function recentDeliveries(formId: string) {
