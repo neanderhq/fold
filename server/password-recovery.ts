@@ -1,35 +1,20 @@
-import { sendResendMessage } from "./resend";
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
+import { getDb } from "./db";
+import { resolveAuthBaseURL } from "./auth-base-url";
+import { HttpError } from "./http";
+import { identityRequest, tenantAuth } from "./managed-identity";
+import { mailConfigured } from "./managed-email";
+import { advanceMail, queueMail, recentRecoveryMail } from "./mail-jobs";
+import { session, user } from "./schema";
 
-type Environment = Record<string, string | undefined>;
+export const RESET_CONFIRMATION = "If an account exists for that email, a reset link will be sent.";
+export const recoveryConfiguration = () => ({ enabled: mailConfigured() });
 
-export const RESET_CONFIRMATION = "If this email exists in our system, check your email for the reset link";
-export const RESET_LIFETIME_SECONDS = 30 * 60;
-
-export function recoveryConfiguration(environment: Environment = process.env) {
-  const from = environment.PASSWORD_RESET_FROM?.trim();
-  const apiKey = environment.RESEND_API_KEY?.trim();
-  const preview = environment.PASSWORD_RESET_DELIVERY_MODE === "preview";
-  const recipient = environment.PASSWORD_RESET_PREVIEW_RECIPIENT?.trim().toLowerCase();
-  const address = from?.match(/^Fold <([^<>\s]+@[^<>\s]+\.[^<>\s]+)>$/)?.[1];
-  const senderReady = preview
-    ? Boolean(recipient && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient))
-    : environment.PASSWORD_RESET_DELIVERY_MODE === "production"
-      && environment.PASSWORD_RESET_SENDER_VERIFIED === "true"
-      && Boolean(address && !address.toLowerCase().endsWith("@resend.dev"));
-  return {
-    enabled: environment.PASSWORD_RESET_ENABLED === "true" && Boolean(apiKey && address && senderReady),
-    from: from || "",
-    apiKey: apiKey || "",
-    previewRecipient: preview ? recipient : undefined,
-  };
-}
-
-export type ResetDelivery = { email: string; url: string; token: string };
-
-function resetEmail(url: string) {
+export function resetEmail(url: string) {
   const link = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
     .replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/'/g, "&#39;");
-  const expiry = `This link expires in ${RESET_LIFETIME_SECONDS / 60} minutes and works once.`;
+  const expiry = `This link expires and works once.`;
   const ignore = "If you didn’t request this, you can ignore this email. Your password hasn’t changed.";
 
   return {
@@ -72,17 +57,37 @@ function resetEmail(url: string) {
   };
 }
 
-export function createResetSender(environment: Environment = process.env, send: typeof fetch = fetch) {
-  return async ({ email, url, token }: ResetDelivery) => {
-    const configuration = recoveryConfiguration(environment);
-    if (!configuration.enabled || (configuration.previewRecipient && email.toLowerCase() !== configuration.previewRecipient)) {
-      throw new Error("Password recovery delivery unavailable");
-    }
-    const response = await sendResendMessage(configuration.apiKey, `fold-password-reset-${token}`, {
-      from: configuration.from,
-      to: email,
-      ...resetEmail(url),
-    }, send);
-    if (!response.ok) throw new Error("Password recovery delivery unavailable");
-  };
+
+export async function requestRecovery(email: string) {
+  const db = getDb();
+  const [profile] = await db.select({ id: user.id, nativeUid: user.nativeUid }).from(user).where(eq(user.email, email));
+  if (!profile?.nativeUid) return;
+  const native = tenantAuth();
+  const account = await native.getUser(profile.nativeUid);
+  if (account.disabled || account.email?.toLowerCase() !== email) return;
+  const scope = "recovery:" + profile.id;
+  const key = await db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${scope}))`);
+    const recent = await recentRecoveryMail(tx, scope);
+    if (recent) return recent;
+    const providerLink = new URL(await native.generatePasswordResetLink(email));
+    const code = providerLink.searchParams.get("oobCode");
+    if (!code) throw new Error("Recovery action was unavailable.");
+    const link = new URL("/reset-password", resolveAuthBaseURL()!);
+    link.hash = new URLSearchParams({ token: code }).toString();
+    const key = "fold-password-reset-" + randomUUID();
+    await queueMail(tx, key, { to: email, ...resetEmail(link.href) }, new Date(Date.now() + 15 * 60_000), { scope });
+    return key;
+  });
+  await db.transaction(tx => advanceMail(tx, key));
+}
+
+export async function confirmRecovery(token: unknown, password: unknown) {
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{10,512}$/.test(token)) throw new HttpError(400, "Invalid reset link.");
+  if (typeof password !== "string" || password.length < 10 || password.length > 128) throw new HttpError(400, "Enter a valid password.");
+  const result = await identityRequest("resetPassword", { oobCode: token, newPassword: password });
+  if (typeof result.email !== "string") throw new HttpError(503, "Could not confirm the password reset.");
+  const db = getDb();
+  const [profile] = await db.select({ id: user.id }).from(user).where(eq(user.email, result.email.toLowerCase()));
+  if (profile) await db.delete(session).where(eq(session.userId, profile.id));
 }

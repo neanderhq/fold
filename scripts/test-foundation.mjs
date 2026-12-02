@@ -9,8 +9,8 @@ import { Client } from "pg";
 const inProcess = process.argv.includes("--in-process");
 const suppliedOrigin = process.argv.find((argument) => argument.startsWith("--origin="))?.slice(9);
 assert.ok(inProcess || suppliedOrigin, "Pass --in-process or --origin=http://127.0.0.1:3000");
-const origin = suppliedOrigin || process.env.BETTER_AUTH_URL;
-assert.ok(origin && process.env.DATABASE_URL && process.env.BETTER_AUTH_SECRET, "Load the development environment first.");
+const origin = suppliedOrigin || process.env.FOLD_APP_URL;
+assert.ok(origin && process.env.DATABASE_URL && process.env.FOLD_APP_SECRET, "Load the development environment first.");
 const databaseUrl = new URL(process.env.DATABASE_URL);
 assert.ok(["127.0.0.1", "localhost"].includes(databaseUrl.hostname) && process.env.DATABASE_URL === process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL, "Fixture cleanup requires the explicitly selected disposable loopback database.");
 assert.ok(["127.0.0.1", "localhost"].includes(new URL(origin).hostname), "Use a local preview origin, never production.");
@@ -86,7 +86,7 @@ async function request(path, { method = "GET", cookie, body, expected = 200, req
 
 function sessionCookie(response) {
   const values = response.headers.getSetCookie();
-  const session = values.find((value) => value.startsWith("better-auth.session_token="));
+  const session = values.find((value) => value.startsWith("fold.session="));
   assert.ok(session, "Real authentication must issue a session cookie.");
   assert.match(session, /httponly/i);
   assert.match(session, /(?:max-age|expires)=/i, "Session cookie must survive closing the browser.");
@@ -115,8 +115,9 @@ try {
     assert.deepEqual((await request("/api/forms", { cookie })).data, []);
     const persisted = await db.query('SELECT count(*) FROM "session" WHERE user_id=$1 AND expires_at > NOW()', [me.user.id]);
     assert.equal(Number(persisted.rows[0].count), 1);
-    const credential = await db.query('SELECT password FROM "account" WHERE user_id=$1 AND provider_id=$2', [me.user.id, "credential"]);
-    assert.ok(credential.rows[0].password && credential.rows[0].password !== password, "Password must be hashed.");
+    const credential = await db.query('SELECT 1 FROM "account" WHERE user_id=$1', [me.user.id]);
+    assert.equal(credential.rowCount, 0, "A managed signup stores no password in Fold.");
+    assert.ok((await db.query('SELECT native_uid FROM "user" WHERE id=$1', [me.user.id])).rows[0].native_uid);
     await assert.rejects(db.query("INSERT INTO workspaces (owner_id) VALUES ($1)", [me.user.id]), { code: "23505" });
     await request("/api/forms", { method: "POST", cookie, body: { ownerId: me.user.id }, expected: 400 });
     const form = (await request("/api/forms", { method: "POST", cookie, body: {}, expected: 201 })).data;

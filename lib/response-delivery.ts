@@ -1,11 +1,11 @@
 export type DeliveryKind = "alert" | "sheets";
-export type DeliveryStatus = "pending" | "delivered" | "failed" | "cancelled";
+export type DeliveryStatus = "pending" | "queued" | "accepted" | "rejected" | "expired" | "delivered" | "failed" | "uncertain" | "cancelled";
 
 export type AlertSettings = {
   address?: string;
   enabled?: boolean;
   requestAt?: number;
-  challenge?: { address: string; digest: string; attempts: number; expiresAt: number };
+  challenge?: { address: string; digest: string; attempts: number; expiresAt: number; mailKey?: string };
 };
 
 export type DeliveryRow = {
@@ -14,6 +14,8 @@ export type DeliveryRow = {
   status: DeliveryStatus;
   updatedAt: string;
   detail: string | null;
+  canCheckMail: boolean;
+  retryKey: string | null;
 };
 
 export type AlertView = {
@@ -39,9 +41,9 @@ export type SheetsSettings = {
 };
 
 export type SheetsView = {
-  serviceEmail: string | null;
+  shareWith: string | null;
   code: string | null;
-  connection: SheetsConnection | null;
   publishedFields: SheetsField[];
+  connection: SheetsConnection | null;
   mappingIssue: string | null;
 };
