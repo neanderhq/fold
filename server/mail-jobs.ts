@@ -65,7 +65,7 @@ export async function advanceMail(tx: FoldTransaction, key: string, allowSubmit 
   const job = await storedMail(tx, key);
   if (!job || !mailConfigured()) return job;
   if (job.state === "accepted" || job.state === "rejected" || job.state === "expired" || job.state === "conflict") return job;
-  const first = firstAttempt || job.state === "pending";
+  const first = job.state === "pending" || (firstAttempt && job.state === "unconfirmed");
   const canPost = allowSubmit && Boolean(job.payload) && job.expiresAt.getTime() > Date.now();
   let reply = first && canPost
     ? await mailRequest(key, open(key, job.payload!))
@@ -88,7 +88,7 @@ export async function advanceMail(tx: FoldTransaction, key: string, allowSubmit 
       break;
     default:
       update = { state: reply.status, receipt: reply,
-        payload: job.responseId && reply.status === "rejected" ? job.payload : null };
+        payload: job.responseId && ["queued", "uncertain", "rejected"].includes(reply.status) ? job.payload : null };
   }
   await tx.update(mailJobs).set(update).where(eq(mailJobs.key, key));
   return { ...job, ...update };

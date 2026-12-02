@@ -155,7 +155,9 @@ async function main() {
     const failed = await submitAndFind("Another private response");
     await waitFor(failed.id, "queued");
     await check(failed.id);
-    assert.ok((await waitFor(failed.id, "rejected")).retryKey);
+    const rejectedKey = (await waitFor(failed.id, "rejected")).retryKey;
+    assert.ok(rejectedKey);
+    assert.ok((await db.query("SELECT payload FROM mail_jobs WHERE key=$1", [rejectedKey])).rows[0].payload);
     await page.reload();
     await page.getByText("Delivery failed", { exact: true }).waitFor();
     await capture(page, "rejection-phone");
