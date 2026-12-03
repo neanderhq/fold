@@ -16,6 +16,7 @@
     "verify": "pnpm run check && pnpm run test && pnpm run test:policy && pnpm run build",
     "db:migrate": "node --env-file-if-exists=.env.local .neander/migrate.mjs",
     "db:seed": "tsx scripts/seed-template.ts",
+    "template:install": "pnpm install --frozen-lockfile && pnpm exec playwright install --with-deps chromium",
     "test:template": "node scripts/verify-template.mjs",
     "test:production": "node scripts/verify-template.mjs"
   },
