@@ -271,6 +271,13 @@ async function main() {
     await waitFor(unretired.id, "cancelled");
     await waitFor(platformQueued.id, "cancelled");
     await waitFor(claimed.id, "uncertain");
+    await page.reload();
+    const activityFor = id => page.getByRole("listitem").filter({
+      has: page.locator(`a[href="/forms/${form.id}/responses?response=${id}"]`),
+    });
+    await activityFor(platformQueued.id).getByText("Cancelled", { exact: true }).waitFor();
+    await activityFor(claimed.id).getByText("Send unconfirmed", { exact: true }).waitFor();
+    await capture(page, "opt-out-phone");
     await waitFor(legacy.id, "uncertain");
     assert.equal((await alertState(legacy.id)).canCheckMail, false);
     await json(await perform({ action: "retry", responseId: legacy.id, kind: "alert" }), 409);
