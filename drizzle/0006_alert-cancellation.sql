@@ -1,0 +1,1 @@
+ALTER TABLE "response_deliveries" ADD COLUMN "cancel_requested" boolean DEFAULT false NOT NULL;

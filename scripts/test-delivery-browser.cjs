@@ -24,6 +24,13 @@ async function setMode(mode) {
   assert.equal(response.status, 204);
 }
 const ledger = () => fetch(mail + "/fixture/requests").then(response => response.json());
+const alertKey = id => "fold-response-alert-" + id;
+async function setCancellation(key, mode) {
+  const response = await fetch(mail + "/fixture/cancellation", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, mode }),
+  });
+  assert.equal(response.status, 204);
+}
 async function settle(key, status) {
   const response = await fetch(mail + "/fixture/settle", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, status }),
@@ -53,7 +60,15 @@ async function resume() {
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].body, attempts[1].body);
     assert.equal((await events(record.ownerEmail, "New Fold response")).filter(item => item.key === record.key).length, 1);
+    const recoveryKey = alertKey(record.cancelResponseId);
+    await setCancellation(recoveryKey, "available");
+    const cancellation = await json(await owner.request.post(record.settingsPath, {
+      headers: { origin }, data: { action: "retry", responseId: record.cancelResponseId, kind: "alert" },
+    }));
+    assert.equal(cancellation.status, "cancelled");
+    assert.equal((await ledger()).filter(row => row.key === recoveryKey && row.method === "POST").length, 1);
     console.log("FOLD_EMAIL_RESTART_PASSED: original bytes and key after process restart and concurrent claims");
+    console.log("FOLD_ALERT_CANCELLATION_RESTART_PASSED: denied cancellation retried after restart with no new send");
   } finally {
     await db.query('DELETE FROM "user" WHERE email = ANY($1::text[])', [[record.ownerEmail, record.otherEmail]]);
     await db.end();
@@ -225,23 +240,67 @@ async function main() {
     await setMode("queued");
     const platformQueued = await submitAndFind("Already queued before opt-out");
     await waitFor(platformQueued.id, "queued");
+    const compatibility = [];
+    for (const mode of ["absent", "denied", "malformed"]) {
+      const row = await submitAndFind("Cancellation route " + mode);
+      await waitFor(row.id, "queued");
+      await setCancellation(alertKey(row.id), mode);
+      compatibility.push(row);
+    }
+    const claimed = await submitAndFind("Worker already claimed the alert");
+    await waitFor(claimed.id, "queued");
+    await settle(alertKey(claimed.id), "uncertain");
+    await setMode("drop");
+    const missing = await submitAndFind("Unknown POST with no receipt before opt-out");
+    await waitFor(missing.id, "uncertain");
+    const [legacy] = (await db.query(`
+      INSERT INTO responses (form_id, schema_snapshot, answers)
+      SELECT form_id, schema_snapshot, answers FROM responses WHERE id = $1 RETURNING id
+    `, [accepted.id])).rows;
+    await db.query(`
+      INSERT INTO response_deliveries (response_id, form_id, kind, status)
+      VALUES ($1, $2, 'alert', 'uncertain')
+    `, [legacy.id, form.id]);
+    await json(await perform({ action: "alert-disable" }, other), 404);
+    assert.equal((await ledger()).filter(row => row.method === "DELETE").length, 0);
     await page.reload();
     await page.getByRole("button", { name: "Disable alerts" }).press("Enter");
     await status.getByText("Alerts off").waitFor();
     await page.reload();
     await status.getByText("Alerts off").waitFor();
     await waitFor(unretired.id, "cancelled");
-    await waitFor(platformQueued.id, "queued");
-    const queuedKey = "fold-response-alert-" + platformQueued.id;
-    await settle(queuedKey, "accepted");
-    await check(platformQueued.id);
-    await waitFor(platformQueued.id, "accepted");
-    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === queuedKey).length, 1);
+    await waitFor(platformQueued.id, "cancelled");
+    await waitFor(claimed.id, "uncertain");
+    await waitFor(legacy.id, "uncertain");
+    assert.equal((await alertState(legacy.id)).canCheckMail, false);
+    await json(await perform({ action: "retry", responseId: legacy.id, kind: "alert" }), 409);
+    await json(await perform({ action: "retry", responseId: platformQueued.id, kind: "alert" }), 409);
+
+    for (const row of compatibility) {
+      await check(row.id);
+      assert.match((await waitFor(row.id, "queued")).detail, /still reports this alert as queued/);
+    }
+    await setCancellation(alertKey(compatibility[0].id), "available");
+    await check(compatibility[0].id);
+    await waitFor(compatibility[0].id, "cancelled");
+    await settle(alertKey(claimed.id), "accepted");
+    await check(claimed.id);
+    await waitFor(claimed.id, "accepted");
     const disabled = await submitAndFind("Response after opt-out");
     assert.equal(await alertState(disabled.id), undefined);
+    await setMode("ok");
+    await json(await perform({ action: "alert-start" }));
+    await check(missing.id);
+    assert.match((await waitFor(missing.id, "uncertain")).detail, /could not confirm cancellation/);
+    for (const row of [platformQueued, claimed, missing, ...compatibility]) {
+      const attempts = (await ledger()).filter(attempt => attempt.key === alertKey(row.id));
+      assert.equal(attempts.filter(attempt => attempt.method === "POST").length, 1);
+      assert.ok(attempts.some(attempt => attempt.method === "DELETE"));
+    }
+    assert.equal((await ledger()).some(row => row.key === alertKey(legacy.id)), false);
     await page.getByRole("status", { name: "Sheets status" }).getByText("Google Sheets sync paused").waitFor();
     assert.equal((await perform({ action: "sheets-start" })).status(), 409);
-    assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 9);
+    assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 15);
     if (restartFile) {
       await json(await perform({ action: "alert-start" }));
       await setMode("drop");
@@ -253,10 +312,12 @@ async function main() {
       assert.equal(job.state, "unconfirmed");
       assert.ok(job.payload && !job.payload.includes(dropped.id));
       writeFileSync(restartFile, JSON.stringify({ settingsPath, key: droppedKey, responseId: dropped.id,
+        cancelResponseId: compatibility[1].id,
         session: await owner.storageState(), ownerEmail, otherEmail }), { mode: 0o600 });
       handoff = true;
     }
     console.log("FOLD_MANAGED_DELIVERY_PASSED: signed receipts, owner scope, verification, protected link, rejection, expiry, malformed and uncertain outcomes, keyboard and opt-out");
+    console.log("FOLD_ALERT_CANCELLATION_PASSED: queued cancellation, rolling binding failures, late acceptance, tenant and legacy fences, and no replay after re-enabling");
     console.log("FOLD_ALERT_ACTIONS_PASSED: ten viewport/state checks, 44px hit targets, Tab and Enter, touch and axe");
   } finally {
     await setMode("ok");
