@@ -65,14 +65,21 @@ export async function authenticate(email: string, password: string, name: string
       .where(and(eq(account.userId, prior.id), eq(account.providerId, "credential")));
     if (!credential?.password || !await verifyPassword({ hash: credential.password, password })) throw new HttpError(401, "Email or password is incorrect.");
   }
+  const credentials = { email, password, returnSecureToken: true };
+  let tokens;
   if (name || migrating) {
-    try { await native.createUser({ email, password, displayName: name ?? prior?.name }); }
-    catch (error) {
-      if ((error as { code?: string }).code !== "auth/email-already-exists") throw new HttpError(503, "Managed account setup could not complete. Try again shortly.");
-      if (name) throw new HttpError(400, "An account already exists. Log in instead.");
+    try {
+      tokens = await identityRequest("signUp", { email, password, displayName: name ?? prior!.name });
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 409) throw error;
+      if (!migrating) throw new HttpError(400, "An account already exists. Log in instead.");
+      // A previous migration may have created the provider user before Fold
+      // committed its profile. Both legacy and provider passwords must match.
+      tokens = await identityRequest("signInWithPassword", credentials);
     }
+  } else {
+    tokens = await identityRequest("signInWithPassword", credentials);
   }
-  const tokens = await identityRequest("signInWithPassword", { email, password, returnSecureToken: true });
   let identity;
   try { identity = await native.verifyIdToken(tokens.idToken, true); }
   catch { throw new HttpError(401, "Could not verify your managed login. Try again."); }

@@ -22,7 +22,7 @@ export function tenantAuth() {
   return firebaseAuth(app).tenantManager().authForTenant(tenantId);
 }
 
-export async function identityRequest(action: "signInWithPassword" | "resetPassword", data: Record<string, string | boolean>) {
+export async function identityRequest(action: "signUp" | "signInWithPassword" | "resetPassword", data: Record<string, string | boolean>) {
   const { apiKey, tenantId, emulator } = configuration();
   const endpoint = emulator
     ? `http://${emulator}/identitytoolkit.googleapis.com/v1/accounts:${action}`
@@ -41,6 +41,10 @@ export async function identityRequest(action: "signInWithPassword" | "resetPassw
     if (response.status === 429 || body?.error?.message === "TOO_MANY_ATTEMPTS_TRY_LATER") throw new HttpError(429, "Too many requests. Try again later.");
     if (response.status >= 500 || !body) throw new HttpError(503, "Managed sign-in is unavailable. Try again shortly.");
     if (action === "resetPassword") throw new HttpError(400, "This reset link is invalid, expired or already used.");
+    if (action === "signUp" && body?.error?.message === "EMAIL_EXISTS") {
+      throw new HttpError(409, "An account already exists. Log in instead.");
+    }
+    if (action === "signUp") throw new HttpError(503, "Managed account setup could not complete. Try again shortly.");
     throw new HttpError(401, "Email or password is incorrect.");
   }
   return body;
