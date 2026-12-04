@@ -32,6 +32,9 @@ same workflow. The source is available under MIT. Neander provides the hosted ru
   the schema used at submission.
 - PostgreSQL migrations, fictional sample forms/responses and isolated tests.
 - Password recovery and opt-in response alerts through Neander-managed email.
+  Opting out stops new alerts and asks Neander to cancel alerts still queued.
+  If Neander already claimed an alert or cannot confirm cancellation, the activity
+  keeps the last known status. Check send status to reconcile it.
   Google Sheets sync is paused pending managed Sheets authorization. Existing
   mappings and history remain visible, and CSV export still works.
 

@@ -62,6 +62,7 @@ export const responseDeliveries = pgTable("response_deliveries", {
   detail: text("detail"),
   alertPayload: jsonb("alert_payload"),
   mailKey: text("mail_key"),
+  cancelRequested: boolean("cancel_requested").notNull().default(false),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   primaryKey({ columns: [table.responseId, table.kind] }),

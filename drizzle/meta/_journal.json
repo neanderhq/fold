@@ -43,6 +43,13 @@
       "when": 1796213164139,
       "tag": "0005_managed-email-jobs",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796269017058,
+      "tag": "0006_alert-cancellation",
+      "breakpoints": true
     }
   ]
 }

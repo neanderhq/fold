@@ -6,11 +6,11 @@ import { resolveAuthBaseURL } from "./auth-base-url";
 
 export type MailMessage = { to: string; subject: string; text: string; html: string };
 export type MailReceipt =
-  | { status: "queued" | "expired" }
+  | { status: "queued" | "expired" | "cancelled" }
   | { status: "accepted"; provider_message_id: string }
   | { status: "uncertain"; retry_at?: number }
   | { status: "rejected"; error_code: string };
-type MailReply = MailReceipt | { status: "missing" | "conflict" | "unavailable" };
+type MailReply = MailReceipt | { status: "missing" } | { status: "conflict" } | { status: "unavailable" };
 
 const credentials = defaultProvider();
 
@@ -35,6 +35,7 @@ export function parseMailReceipt(value: unknown): MailReceipt | null {
   switch (value.status) {
     case "queued":
     case "expired":
+    case "cancelled":
       return { status: value.status };
     case "accepted":
       return "provider_message_id" in value && typeof value.provider_message_id === "string" && value.provider_message_id
@@ -52,11 +53,18 @@ export function parseMailReceipt(value: unknown): MailReceipt | null {
   }
 }
 
-export async function mailRequest(key: string, body?: string): Promise<MailReply> {
+export function mailRequest(key: string, body?: string): Promise<MailReply> {
+  return requestReceipt(body === undefined ? "GET" : "POST", key, body);
+}
+
+export function cancelMailRequest(key: string): Promise<MailReply> {
+  return requestReceipt("DELETE", key);
+}
+
+async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, body?: string): Promise<MailReply> {
   const endpoint = emailEndpoint(), region = process.env.AWS_REGION;
   if (!endpoint || !region) return { status: "unavailable" };
-  const method = body === undefined ? "GET" : "POST";
-  endpoint.pathname = endpoint.pathname.replace(/\/$/, "") + "/v1/send" + (method === "GET" ? "/" + encodeURIComponent(key) : "");
+  endpoint.pathname = endpoint.pathname.replace(/\/$/, "") + "/v1/send" + (method === "POST" ? "" : "/" + encodeURIComponent(key));
   try {
     const signer = new SignatureV4({ credentials, region, service: "execute-api", sha256: Hash.bind(null, "sha256") });
     const request = await signer.sign(new HttpRequest({
@@ -69,8 +77,14 @@ export async function mailRequest(key: string, body?: string): Promise<MailReply
     }));
     const response = await fetch(endpoint, { method, body, headers: request.headers,
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) });
-    if (method === "GET" && response.status === 404) return { status: "missing" };
+    if (method !== "POST" && response.status === 404) return { status: "missing" };
     if (method === "POST" && response.status === 409) return { status: "conflict" };
+    if (method === "DELETE") {
+      if (response.status !== 200 && response.status !== 409) return { status: "unavailable" };
+      const receipt = parseMailReceipt(await response.json());
+      if (receipt && (response.status === 200) === (receipt.status === "cancelled")) return receipt;
+      return { status: "unavailable" };
+    }
     if (response.status !== 200 && !(method === "POST" && response.status === 202)) return { status: "unavailable" };
     const receipt = parseMailReceipt(await response.json());
     if (receipt && (response.status !== 202 || receipt.status === "queued")) return receipt;

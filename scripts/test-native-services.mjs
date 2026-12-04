@@ -69,7 +69,9 @@ export async function startNativeFixtures() {
     const manager = getAuth(admin).tenantManager();
     const tenant = await manager.createTenant({ displayName: "Fold isolated verification", emailSignInConfig: { enabled: true, passwordRequired: true } });
     const auth = manager.authForTenant(tenant.tenantId);
-    const events = [], requests = [], receipts = new Map(), accountRequests = [];
+    const events = [], requests = [], receipts = new Map();
+    const cancellationModes = new Map();
+    const accountRequests = [];
     const accountLinkPath = "/cloud/auth/account-link";
     let mode = "ok";
     let linkMode = "issue";
@@ -116,15 +118,31 @@ export async function startNativeFixtures() {
         saved.receipt = data.status === "accepted" ? { status: "accepted", provider_message_id: randomUUID() } : { status: data.status };
         return response.writeHead(204).end();
       }
+      if (request.url === "/fixture/cancellation" && request.method === "POST") {
+        cancellationModes.set(data.key, data.mode);
+        return response.writeHead(204).end();
+      }
       const [, key] = /^\/v1\/send\/([A-Za-z0-9._:~-]+)$/.exec(request.url) ?? [];
       const isRead = request.method === "GET" && key;
-      if (!isRead && (request.url !== "/v1/send" || request.method !== "POST")) return write(response, 404, {});
+      const isCancellation = request.method === "DELETE" && key;
+      if (!isRead && !isCancellation && (request.url !== "/v1/send" || request.method !== "POST")) return write(response, 404, {});
       const signature = request.headers.authorization ?? "";
       assert.match(signature, /AWS4-HMAC-SHA256 Credential=fold-test-only\/\d{8}\/us-east-1\/execute-api\/aws4_request/);
       if (isRead) {
         requests.push({ method: "GET", key });
         const saved = receipts.get(key);
         return write(response, saved ? 200 : 404, saved?.receipt ?? {});
+      }
+      if (isCancellation) {
+        requests.push({ method: "DELETE", key });
+        const cancellation = cancellationModes.get(key);
+        if (cancellation === "absent") return write(response, 404, { message: "Not Found" });
+        if (cancellation === "denied") return write(response, 403, { message: "Forbidden" });
+        if (cancellation === "malformed") return write(response, 200, { status: "queued" });
+        const saved = receipts.get(key);
+        if (!saved) return write(response, 404, { error: "Unknown send attempt" });
+        if (saved.receipt.status === "queued") saved.receipt = { status: "cancelled" };
+        return write(response, saved.receipt.status === "cancelled" ? 200 : 409, saved.receipt);
       }
       const sendKey = request.headers["idempotency-key"];
       assert.match(sendKey, /^fold-[A-Za-z0-9-]+$/);

@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { after } from "next/server.js";
 import { isRecord, validId } from "../lib/form-schema";
 import { getDb } from "./db";
 import { HttpError, json, readJson } from "./http";
@@ -6,7 +7,7 @@ import { forms, responseDeliveries, responseSettings } from "./schema";
 import { alertConfiguration, alertsEnabled, changeAlerts } from "./response-alerts";
 import { changeSheets, mappingIssue, publishedFields, sheetsUnavailable, type SheetsAccess } from "./google-sheets";
 import { advanceMail } from "./mail-jobs";
-import { cancelDeliveries, dispatchDelivery, recentDeliveries } from "./response-delivery";
+import { cancelDeliveries, cancelRequestedAlerts, dispatchDelivery, recentDeliveries, requestAlertCancellations } from "./response-delivery";
 
 type Owner = { id: string; email: string; emailVerified: boolean };
 
@@ -63,10 +64,13 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
       target: responseSettings.formId, set: setting,
     });
     const recipientChanged = alert && row?.alert.address && alert.settings.address !== row.alert.address;
-    if (action === "alert-disable" || recipientChanged) await cancelDeliveries(tx, formId, "alert");
+    const retireAlerts = action === "alert-disable" || recipientChanged;
+    if (retireAlerts) await cancelDeliveries(tx, formId, "alert");
+    const cancellations = retireAlerts ? await requestAlertCancellations(tx, formId) : [];
     if (action === "sheets-disconnect") await cancelDeliveries(tx, formId, "sheets");
-    return { failure: alert?.error ?? sheets?.error, mailKey: alert?.mailKey };
+    return { failure: alert?.error ?? sheets?.error, mailKey: alert?.mailKey, cancellations };
   });
+  if (result.cancellations.length) after(() => cancelRequestedAlerts(formId, result.cancellations));
   if (result.failure) throw result.failure;
   if (result.mailKey) {
     const key = result.mailKey;

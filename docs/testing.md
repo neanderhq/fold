@@ -62,6 +62,12 @@ states with axe-core. Set `FOLD_ALERT_ACTION_EVIDENCE` to an ignored output
 directory before running the built-runtime suite to save the viewport PNGs,
 hit-test measurements, and axe results.
 
+The built-runtime alert suite also checks opt-out against the signed cancellation
+fixture. It covers a queued job, an already claimed send, a missing receipt,
+legacy direct-send history, and bindings where cancellation is absent, denied or
+returns an invalid response. A restart test checks that Fold retries cancellation
+under the original key without re-submitting the alert.
+
 ## Editor workflow regressions
 
 `scripts/test-editor-browser.cjs` runs against the actual local built app and an
