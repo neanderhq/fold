@@ -61,7 +61,6 @@ async function resume() {
     assert.equal(attempts[0].body, attempts[1].body);
     assert.equal((await events(record.ownerEmail, "New Fold response")).filter(item => item.key === record.key).length, 1);
     const recoveryKey = alertKey(record.cancelResponseId);
-    await setCancellation(recoveryKey, "available");
     const cancellation = await json(await owner.request.post(record.settingsPath, {
       headers: { origin }, data: { action: "retry", responseId: record.cancelResponseId, kind: "alert" },
     }));
@@ -318,6 +317,7 @@ async function main() {
       const [job] = (await db.query("SELECT state,payload FROM mail_jobs WHERE key=$1", [droppedKey])).rows;
       assert.equal(job.state, "unconfirmed");
       assert.ok(job.payload && !job.payload.includes(dropped.id));
+      await setCancellation(alertKey(compatibility[1].id), "available");
       writeFileSync(restartFile, JSON.stringify({ settingsPath, key: droppedKey, responseId: dropped.id,
         cancelResponseId: compatibility[1].id,
         session: await owner.storageState(), ownerEmail, otherEmail }), { mode: 0o600 });
