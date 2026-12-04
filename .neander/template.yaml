@@ -34,7 +34,7 @@ screenshots:
   - .neander/screenshots/start-form.png
   - .neander/screenshots/appearance.png
 commands:
-  install: [pnpm, install, --frozen-lockfile]
+  install: [pnpm, run, template:install]
   check: [pnpm, run, check]
   test: [pnpm, run, test]
   verify: [pnpm, run, test:template]
