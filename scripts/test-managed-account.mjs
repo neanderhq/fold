@@ -44,12 +44,27 @@ async function delivery() {
   }
   throw new Error("No managed recovery message reached the fictional inbox.");
 }
+const linkRequests = () => fetch(mail + "/fixture/account-links").then(response => response.json());
+async function linkMode(mode) {
+  const result = await fetch(mail + "/fixture/account-link-mode", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }),
+  });
+  assert.equal(result.status, 204);
+}
+async function waitForLinkCount(expected) {
+  for (let i = 0; i < 50; i++) {
+    if ((await linkRequests()).filter(request => request.email === email).length === expected) return;
+    await delay(100);
+  }
+  assert.fail("The built app did not issue the expected account-link request.");
+}
 try {
   const foreign = await manager.createTenant({ displayName: "Separate fixture tenant", emailSignInConfig: { enabled: true, passwordRequired: true } });
   await manager.authForTenant(foreign.tenantId).createUser({ email, password });
   await expect("/api/auth/sign-in/email", { body: { email, password } }, 401);
   const registration = await expect("/api/auth/sign-up/email", { body: { name: "Avery Lane", email, password } });
   const { user } = await registration.json();
+  await expect("/api/auth/sign-up/email", { body: { name: "Another name", email, password } }, 400);
   const original = registration.headers.getSetCookie()[0].split(";")[0], second = await signIn();
   assert.match(registration.headers.getSetCookie()[0], /HttpOnly/i);
   const token = original.split("=")[1];
@@ -61,9 +76,19 @@ try {
 
   await expect("/api/auth/request-password-reset", { from: "https://wrong.example", body: { email } }, 403);
   const unknown = await (await expect("/api/auth/request-password-reset", { body: { email: "nobody@example.invalid" } })).json();
+  await linkMode("unavailable");
+  const unissued = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
+  assert.deepEqual(unissued, unknown);
+  await waitForLinkCount(1);
+  assert.equal((await db.query("SELECT count(*)::int AS count FROM mail_jobs WHERE recipient=$1", [email])).rows[0].count, 0);
+  await linkMode("issue");
   const known = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
   assert.deepEqual(known, unknown, "Recovery always confirms generically.");
   const message = await delivery();
+  assert.deepEqual((await linkRequests()).filter(request => request.email === email), [
+    { purpose: "reset", email }, { purpose: "reset", email },
+  ]);
+  assert.equal((await linkRequests()).some(request => request.email === "nobody@example.invalid"), false);
   const link = new URL(message.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.origin, origin);
   assert.ok(message.html.includes(link.href));
@@ -96,9 +121,8 @@ try {
   await identity.revokeRefreshTokens(native.uid);
   await expect("/api/me", { cookie: revocable }, 401);
   await expect("/api/auth/request-password-reset", { body: { email } });
-  await expect("/api/auth/request-password-reset", { body: { email } });
   await expect("/api/auth/request-password-reset", { body: { email } }, 429);
-  console.log("FOLD_MANAGED_ACCOUNT_PASSED: tenant separation, hash-only sessions, SES reset, single use, login recovery, revocation, disablement and persisted form");
+  console.log("FOLD_MANAGED_ACCOUNT_PASSED: native signup, tenant separation, hash-only sessions, audience-bound reset, generic failure, SES message, single use, revocation and persisted form");
 } finally {
   await db.query('DELETE FROM "user" WHERE email = $1', [email]);
   await db.end();
