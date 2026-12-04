@@ -7,9 +7,12 @@ import { identityRequest, tenantAuth } from "./managed-identity";
 import { mailConfigured } from "./managed-email";
 import { advanceMail, queueMail, recentRecoveryMail } from "./mail-jobs";
 import { session, user } from "./schema";
+import { accountLinkEndpoint, requestResetCode, resetCodePattern } from "./account-links";
 
 export const RESET_CONFIRMATION = "If an account exists for that email, a reset link will be sent.";
-export const recoveryConfiguration = () => ({ enabled: mailConfigured() });
+export const recoveryConfiguration = (action: "request" | "redeem" = "request") => ({
+  enabled: mailConfigured() && (action === "redeem" || Boolean(accountLinkEndpoint())),
+});
 
 export function resetEmail(url: string) {
   const link = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
@@ -70,20 +73,19 @@ export async function requestRecovery(email: string) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${scope}))`);
     const recent = await recentRecoveryMail(tx, scope);
     if (recent) return recent;
-    const providerLink = new URL(await native.generatePasswordResetLink(email));
-    const code = providerLink.searchParams.get("oobCode");
-    if (!code) throw new Error("Recovery action was unavailable.");
+    const code = await requestResetCode(email);
+    if (!code) return null;
     const link = new URL("/reset-password", resolveAuthBaseURL()!);
     link.hash = new URLSearchParams({ token: code }).toString();
     const key = "fold-password-reset-" + randomUUID();
     await queueMail(tx, key, { to: email, ...resetEmail(link.href) }, new Date(Date.now() + 15 * 60_000), { scope });
     return key;
   });
-  await db.transaction(tx => advanceMail(tx, key));
+  if (key) await db.transaction(tx => advanceMail(tx, key));
 }
 
 export async function confirmRecovery(token: unknown, password: unknown) {
-  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{10,512}$/.test(token)) throw new HttpError(400, "Invalid reset link.");
+  if (typeof token !== "string" || !resetCodePattern.test(token)) throw new HttpError(400, "Invalid reset link.");
   if (typeof password !== "string" || password.length < 10 || password.length > 128) throw new HttpError(400, "Enter a valid password.");
   const result = await identityRequest("resetPassword", { oobCode: token, newPassword: password });
   if (typeof result.email !== "string") throw new HttpError(503, "Could not confirm the password reset.");

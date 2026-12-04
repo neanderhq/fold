@@ -23,7 +23,9 @@ export function POST(request: Request) {
     const body = await readJson(request);
     if (!isRecord(body)) throw new HttpError(400, "Enter valid account details.");
     if (action === "reset-password" || action === "request-password-reset") {
-      if (!recoveryConfiguration().enabled) throw new HttpError(503, "Password recovery is currently unavailable.");
+      if (!recoveryConfiguration(action === "reset-password" ? "redeem" : "request").enabled) {
+        throw new HttpError(503, "Password recovery is currently unavailable.");
+      }
       const caller = (request.headers.get("x-forwarded-for") ?? "local").split(",").at(-1)?.trim();
       const rate = await recoveryRateStorage.consume(`recovery:${action}:${caller}`, { window: 60, max: action === "reset-password" ? 10 : 3 });
       if (!rate.allowed) throw new HttpError(429, "Too many requests. Try again later.");
