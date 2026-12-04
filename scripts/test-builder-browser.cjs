@@ -5,7 +5,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const { Client } = require('pg');
 
-const origin = process.env.BETTER_AUTH_URL;
+const origin = process.env.FOLD_APP_URL;
 const database = new URL(process.env.DATABASE_URL);
 assert.ok(['localhost', '127.0.0.1'].includes(database.hostname) && process.env.DATABASE_URL === process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL, 'Fixture cleanup is local-only.');
 const marker = randomUUID();

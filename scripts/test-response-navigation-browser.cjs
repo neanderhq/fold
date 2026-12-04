@@ -5,7 +5,7 @@ const { createRequire } = require('node:module');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 const { build } = createRequire(require.resolve('drizzle-kit'))('esbuild');
 
-const origin = process.env.BETTER_AUTH_URL;
+const origin = process.env.FOLD_APP_URL;
 const output = path.resolve('.cache/response-navigation');
 const report = { status: 'running', checks: [], screenshots: [], errors: [], failures: [] };
 const passed = (name) => { report.checks.push(name); console.log(`PASS ${name}`); };

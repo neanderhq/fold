@@ -3,7 +3,7 @@ import { boolean, check, index, jsonb, pgTable, primaryKey, text, timestamp, uui
 import type { Answers, FormSchema } from "../lib/form-schema";
 import type { AlertSettings, DeliveryKind, DeliveryStatus, SheetsSettings } from "../lib/response-delivery";
 import { user } from "./auth-schema";
-import type { ResponseAlertPayload } from "./response-alerts";
+import type { MailJobState } from "./mail-jobs";
 
 export * from "./auth-schema";
 
@@ -36,6 +36,18 @@ export const responses = pgTable("responses", {
 }, (table) => [index("responses_form_idx").on(table.formId)]);
 
 
+export const mailJobs = pgTable("mail_jobs", {
+  key: text("key").primaryKey(),
+  recipient: text("recipient").notNull(),
+  scope: text("scope"),
+  responseId: uuid("response_id").references(() => responses.id, { onDelete: "cascade" }),
+  payload: text("payload"),
+  state: text("state").$type<MailJobState>().notNull().default("pending"),
+  receipt: jsonb("receipt").$type<import("./managed-email").MailReceipt>(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index("mail_jobs_scope_created_idx").on(table.scope, table.createdAt)]);
+
 export const responseSettings = pgTable("response_settings", {
   formId: uuid("form_id").primaryKey().references(() => forms.id, { onDelete: "cascade" }),
   alert: jsonb("alert").$type<AlertSettings>().notNull().default({}),
@@ -48,7 +60,8 @@ export const responseDeliveries = pgTable("response_deliveries", {
   kind: text("kind").$type<DeliveryKind>().notNull(),
   status: text("status").$type<DeliveryStatus>().notNull().default("pending"),
   detail: text("detail"),
-  alertPayload: jsonb("alert_payload").$type<ResponseAlertPayload>(),
+  alertPayload: jsonb("alert_payload"),
+  mailKey: text("mail_key"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   primaryKey({ columns: [table.responseId, table.kind] }),

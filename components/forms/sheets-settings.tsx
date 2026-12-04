@@ -12,30 +12,30 @@ export function SheetsSettings({ settings, busy, onAction }: {
 }) {
   const [spreadsheet, setSpreadsheet] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
-  const { connection, mappingIssue, publishedFields, serviceEmail, code } = settings;
+  const { connection, mappingIssue, publishedFields, shareWith, code } = settings;
 
   return <Card className="min-w-0 shadow-none">
     <CardHeader><CardTitle><h2 id="sheets-heading">Google Sheets</h2></CardTitle></CardHeader>
     <CardContent className="space-y-4">
       <p className="text-sm text-muted-foreground">Send selected answers from new responses to one spreadsheet. Existing responses stay in Fold.</p>
       <div role="status" aria-label="Sheets status" className="space-y-2 text-sm">
-        <p className="font-semibold">{!serviceEmail ? "Google Sheets unconfigured" : connection ? mappingIssue ? "Mapping needs attention" : "Connected" : code ? "Verification required" : "Disconnected"}</p>
+        <p className="font-semibold">{!shareWith ? "Google Sheets sync paused" : connection ? mappingIssue ? "Mapping needs attention" : "Connected" : code ? "Verification required" : "Disconnected"}</p>
         {mappingIssue && <p className="break-words text-destructive">{mappingIssue}</p>}
       </div>
-      {!serviceEmail && <p className="text-sm text-muted-foreground">Ask your deployment operator to configure the Google service account.</p>}
+      {!shareWith && <p className="text-sm text-muted-foreground">Neander does not provide Sheets access for this app. Responses stay in Fold and can be exported from Responses.</p>}
       {connection && <>
         <a className="inline-block break-words text-sm text-primary underline" href={`https://docs.google.com/spreadsheets/d/${connection.spreadsheetId}/edit#gid=${connection.sheetId}`} target="_blank" rel="noreferrer">{connection.title} ↗</a>
         <div className="space-y-2 text-sm">
-          <h3 className="font-medium">Selected columns</h3>
+          <h3 className="font-medium">{shareWith ? "Selected columns" : "Previously selected columns"}</h3>
           <ul className="list-inside list-disc break-words text-muted-foreground">
             <li>Response ID</li><li>Submitted (UTC)</li>
             {connection.fields.map(field => <li key={field.id}>{field.label}</li>)}
           </ul>
         </div>
-        <p className="text-sm text-muted-foreground">Disconnecting stops new writes and cancels outstanding attempts. Existing rows remain. Remove the service account’s access in Google when you no longer need it.</p>
+        <p className="text-sm text-muted-foreground">Disconnecting removes this mapping and cancels outstanding writes. Existing rows stay in the spreadsheet.</p>
         <Button variant="outline" disabled={busy} onClick={() => void onAction({ action: "sheets-disconnect" })}>Disconnect Google Sheets</Button>
       </>}
-      {!connection && serviceEmail && (publishedFields.length === 0
+      {!connection && shareWith && (publishedFields.length === 0
         ? <p className="text-sm text-muted-foreground">Publish the form before selecting spreadsheet columns.</p>
         : !code ? <Button disabled={busy} onClick={() => void onAction({ action: "sheets-start" })}>Start Google Sheets setup</Button>
         : <form className="space-y-4" onSubmit={event => {
@@ -43,7 +43,7 @@ export function SheetsSettings({ settings, busy, onAction }: {
           void onAction({ action: "sheets-connect", spreadsheet, fieldIds: selected });
         }}>
           <ol className="list-inside list-decimal space-y-2 text-sm text-muted-foreground">
-            <li>Share your spreadsheet with <strong className="break-all text-foreground">{serviceEmail}</strong> as Editor.</li>
+            <li>Share your spreadsheet with <strong className="break-all text-foreground">{shareWith}</strong> as Editor.</li>
             <li>Create a sheet named <strong className="text-foreground">Fold setup</strong>. Paste this verification code into cell A1.</li>
           </ol>
           <div className="space-y-2">

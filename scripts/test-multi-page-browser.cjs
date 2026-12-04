@@ -5,7 +5,7 @@ const { join } = require('node:path');
 const { Client } = require('pg');
 const { chromium } = require('playwright');
 
-const origin = process.env.BETTER_AUTH_URL;
+const origin = process.env.FOLD_APP_URL;
 const database = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
 assert.equal(process.env.DATABASE_URL, database);
 assert.ok(['127.0.0.1', 'localhost'].includes(new URL(database).hostname));

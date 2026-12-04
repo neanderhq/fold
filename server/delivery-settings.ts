@@ -4,12 +4,13 @@ import { getDb } from "./db";
 import { HttpError, json, readJson } from "./http";
 import { forms, responseDeliveries, responseSettings } from "./schema";
 import { alertConfiguration, alertsEnabled, changeAlerts } from "./response-alerts";
-import { changeSheets, mappingIssue, publishedFields, sheetsServiceEmail } from "./google-sheets";
+import { changeSheets, mappingIssue, publishedFields, sheetsUnavailable, type SheetsAccess } from "./google-sheets";
+import { advanceMail } from "./mail-jobs";
 import { cancelDeliveries, dispatchDelivery, recentDeliveries } from "./response-delivery";
 
 type Owner = { id: string; email: string; emailVerified: boolean };
 
-export async function deliverySettingsApi(request: Request, owner: Owner, workspaceId: string, formId: string) {
+export async function deliverySettingsApi(request: Request, owner: Owner, workspaceId: string, formId: string, sheetsAccess: SheetsAccess | null) {
   const db = getDb();
   const owned = and(eq(forms.id, formId), eq(forms.workspaceId, workspaceId));
   if (request.method === "GET") {
@@ -25,10 +26,10 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
       enabled: alertsEnabled(settings, address),
       awaitingCode: settings.challenge?.address === address && settings.challenge.expiresAt > Date.now(),
     }, sheets: {
-      serviceEmail: sheetsServiceEmail(),
-      code: sheets?.setup && sheets.setup.expiresAt > Date.now() ? sheets.setup.code : null,
+      shareWith: sheetsAccess?.shareWith ?? null,
+      code: sheetsAccess && sheets?.setup && sheets.setup.expiresAt > Date.now() ? sheets.setup.code : null,
+      publishedFields: sheetsAccess ? publishedFields(form.isPublished ? form.published : null) : [],
       connection: sheets?.connection ?? null,
-      publishedFields: publishedFields(form.isPublished ? form.published : null),
       mappingIssue: sheets?.connection ? mappingIssue(sheets.connection, form.published) : null,
     }, recent: await recentDeliveries(formId) });
   }
@@ -44,17 +45,19 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
     const [delivery] = await db.select({ responseId: responseDeliveries.responseId }).from(responseDeliveries)
       .where(and(eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.formId, formId), eq(responseDeliveries.kind, kind)));
     if (!delivery) throw new HttpError(404, "Delivery not found.");
-    await dispatchDelivery(formId, responseId, kind);
-    return json({ success: true });
+    if (kind === "sheets" && !sheetsAccess) throw new HttpError(409, sheetsUnavailable);
+    const status = await dispatchDelivery(formId, responseId, kind, sheetsAccess, typeof body.retryKey === "string" ? body.retryKey : null);
+    if (!status) throw new HttpError(409, "This delivery cannot be retried. Refresh its current status.");
+    return json({ status });
   }
   const isAlert = ["alert-start", "alert-confirm", "alert-disable"].includes(action);
   if (!isAlert && !["sheets-start", "sheets-connect", "sheets-disconnect"].includes(action)) throw new HttpError(400, "Unknown delivery action.");
-  const failure = await db.transaction(async tx => {
+  const result = await db.transaction(async tx => {
     const [form] = await tx.select().from(forms).where(owned).for("update");
     if (!form) throw new HttpError(404, "Form not found.");
     const [row] = await tx.select().from(responseSettings).where(eq(responseSettings.formId, formId));
     const alert = isAlert ? await changeAlerts(tx, form, row?.alert ?? {}, owner, action, body.code) : null;
-    const sheets = isAlert ? null : await changeSheets(row?.sheets ?? {}, form.isPublished ? form.published : null, body);
+    const sheets = isAlert ? null : await changeSheets(row?.sheets ?? {}, form.isPublished ? form.published : null, body, sheetsAccess);
     const setting = alert ? { alert: alert.settings } : { sheets: sheets!.settings };
     await tx.insert(responseSettings).values({ formId, ...setting }).onConflictDoUpdate({
       target: responseSettings.formId, set: setting,
@@ -62,8 +65,24 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
     const recipientChanged = alert && row?.alert.address && alert.settings.address !== row.alert.address;
     if (action === "alert-disable" || recipientChanged) await cancelDeliveries(tx, formId, "alert");
     if (action === "sheets-disconnect") await cancelDeliveries(tx, formId, "sheets");
-    return alert?.error ?? sheets?.error;
+    return { failure: alert?.error ?? sheets?.error, mailKey: alert?.mailKey };
   });
-  if (failure) throw failure;
+  if (result.failure) throw result.failure;
+  if (result.mailKey) {
+    const key = result.mailKey;
+    const job = await db.transaction(async tx => {
+      const [current] = await tx.select({ alert: responseSettings.alert }).from(responseSettings)
+        .where(eq(responseSettings.formId, formId)).for("update");
+      if (current?.alert.challenge?.mailKey === key && current.alert.challenge.expiresAt > Date.now()) {
+        return advanceMail(tx, key);
+      }
+    });
+    if (job?.state === "rejected" || job?.state === "expired") {
+      throw new HttpError(502, "The mail service could not send the verification code. Try again in one minute.");
+    }
+    if (job?.state === "unconfirmed" || job?.state === "conflict") {
+      throw new HttpError(503, "Verification email is unconfirmed. Check your inbox or request another code in one minute.");
+    }
+  }
   return json({ success: true });
 }
