@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { parseAnswers } from "../lib/form-schema";
 import type { DeliveryKind, DeliveryStatus } from "../lib/response-delivery";
 import { getDb, type FoldTransaction } from "./db";
@@ -7,7 +7,7 @@ import { forms, mailJobs, responseDeliveries, responses, responseSettings, user,
 import { mappingIssue, syncResponse, type SheetsAccess } from "./google-sheets";
 import { HttpError } from "./http";
 import { alertsEnabled, responseAlertMessage } from "./response-alerts";
-import { advanceMail, queueMail, retryRejectedMail, storedMail } from "./mail-jobs";
+import { advanceMail, cancelAlertMail, queueMail, retryRejectedMail, storedMail, type MailJobState } from "./mail-jobs";
 import { mailConfigured } from "./managed-email";
 
 const mailWindow = 60 * 60_000;
@@ -55,21 +55,72 @@ export function cancelDeliveries(db: FoldTransaction, formId: string, kind: Deli
       inArray(responseDeliveries.status, kind === "alert" ? ["pending", "failed", "rejected"] : ["pending", "failed"])));
 }
 
+export function requestAlertCancellations(db: FoldTransaction, formId: string) {
+  return db.update(responseDeliveries)
+    .set({ cancelRequested: true, updatedAt: new Date() })
+    .where(and(eq(responseDeliveries.formId, formId), eq(responseDeliveries.kind, "alert"),
+      isNotNull(responseDeliveries.mailKey), inArray(responseDeliveries.status, ["queued", "uncertain"])))
+    .returning({ responseId: responseDeliveries.responseId });
+}
+
 export function recentDeliveries(formId: string) {
   return getDb().select({ responseId: responseDeliveries.responseId, kind: responseDeliveries.kind,
     status: responseDeliveries.status, detail: responseDeliveries.detail, updatedAt: responseDeliveries.updatedAt,
-    canCheckMail: sql<boolean>`coalesce(${mailJobs.state} <> 'conflict', false)`,
-    retryKey: sql<string | null>`case when ${responseDeliveries.status} = 'rejected' then ${responseDeliveries.mailKey} end` })
+    canCheckMail: sql<boolean>`coalesce(${mailJobs.state} <> 'conflict', false)
+      and not (${responseDeliveries.cancelRequested} and ${responseDeliveries.status} = 'rejected')`,
+    retryKey: sql<string | null>`case when ${responseDeliveries.status} = 'rejected'
+      and not ${responseDeliveries.cancelRequested} then ${responseDeliveries.mailKey} end` })
     .from(responseDeliveries).leftJoin(mailJobs, eq(mailJobs.key, responseDeliveries.mailKey)).where(eq(responseDeliveries.formId, formId))
     .orderBy(sql`case when ${responseDeliveries.status} in ('pending','failed','queued','uncertain','rejected') then 0 else 1 end`, desc(responseDeliveries.updatedAt)).limit(40);
 }
 
-const alertDetails = {
+const alertDetails: Partial<Record<MailJobState, string>> = {
   queued: "Neander queued this alert. The mail provider has not confirmed acceptance.",
   uncertain: "Mail acceptance is unconfirmed. Neander may try again, which can result in two copies.",
   rejected: "The mail provider rejected this alert. Fix the issue before choosing Retry delivery.",
   expired: "The send window closed. You can still open the saved response.",
-} as const;
+  conflict: "The mail service reported a conflicting request. Fold will not submit it again.",
+  unconfirmed: "Fold could not confirm that Neander saved this request. Check its status before trying again.",
+};
+
+const cancellationDetails: Partial<Record<MailJobState, string>> = {
+  queued: "Neander still reports this alert as queued. Check send status to try cancellation again.",
+  unconfirmed: "Fold could not confirm cancellation or that Neander saved this alert. Check send status again.",
+  rejected: "The mail provider rejected this alert. Fold won’t retry it after opt-out.",
+};
+
+function alertOutcome(state: MailJobState, cancelling = false) {
+  const status: DeliveryStatus = state === "conflict" || state === "unconfirmed" ? "uncertain" : state;
+  const detail = (cancelling ? cancellationDetails[state] : undefined) ?? alertDetails[state] ?? null;
+  return { status, detail, updatedAt: new Date() };
+}
+
+function alertRecord(formId: string, responseId: string) {
+  return and(eq(responseDeliveries.formId, formId), eq(responseDeliveries.responseId, responseId),
+    eq(responseDeliveries.kind, "alert"));
+}
+
+async function reconcileAlertCancellation(tx: FoldTransaction, formId: string, responseId: string) {
+  const record = alertRecord(formId, responseId);
+  const [row] = await tx.select({ key: responseDeliveries.mailKey }).from(responseDeliveries)
+    .where(and(record, eq(responseDeliveries.cancelRequested, true),
+      inArray(responseDeliveries.status, ["queued", "uncertain"]))).for("update");
+  if (!row?.key) return null;
+  const job = await cancelAlertMail(tx, row.key, responseId);
+  if (!job) return null;
+  const outcome = alertOutcome(job.state, true);
+  await tx.update(responseDeliveries).set(outcome).where(record);
+  return outcome.status;
+}
+
+export async function cancelRequestedAlerts(formId: string, rows: { responseId: string }[]) {
+  for (let index = 0; index < rows.length; index += 5) {
+    await Promise.all(rows.slice(index, index + 5).map(async ({ responseId }) => {
+      try { await getDb().transaction(tx => reconcileAlertCancellation(tx, formId, responseId)); }
+      catch { console.error("A Fold alert cancellation remains unresolved."); }
+    }));
+  }
+}
 
 async function dispatchSheet(formId: string, responseId: string, access: SheetsAccess) {
   return getDb().transaction(async db => {
@@ -101,8 +152,7 @@ export async function dispatchDelivery(formId: string, responseId: string, kind:
   sheetsAccess: SheetsAccess | null, retryKey: string | null = null): Promise<DeliveryStatus | null> {
   if (kind === "sheets") return sheetsAccess ? dispatchSheet(formId, responseId, sheetsAccess) : null;
   if (!mailConfigured()) return null;
-  const db = getDb(), record = and(eq(responseDeliveries.formId, formId),
-    eq(responseDeliveries.responseId, responseId), eq(responseDeliveries.kind, "alert"));
+  const db = getDb(), record = alertRecord(formId, responseId);
   async function settingsOwner(tx: FoldTransaction) {
     const [settings] = await tx.select().from(responseSettings).where(eq(responseSettings.formId, formId)).for("update");
     const [form] = await tx.select({ workspaceId: forms.workspaceId }).from(forms).where(eq(forms.id, formId));
@@ -118,6 +168,7 @@ export async function dispatchDelivery(formId: string, responseId: string, kind:
     // have reached the provider and must never be entered into this queue.
     const key = row?.delivery.mailKey;
     if (!key) return null;
+    if (row.delivery.cancelRequested) return { cancel: true } as const;
     const job = await storedMail(tx, key);
     if (!job || ["accepted", "expired", "cancelled", "delivered"].includes(row.delivery.status)) return null;
     if (job.state === "rejected") {
@@ -144,21 +195,20 @@ export async function dispatchDelivery(formId: string, responseId: string, kind:
     return { key, firstAttempt: false };
   });
   if (!claim) return null;
+  if ("cancel" in claim) return db.transaction(tx => reconcileAlertCancellation(tx, formId, responseId));
   return db.transaction(async tx => {
     const email = await settingsOwner(tx);
-    const [current] = await tx.select({ key: responseDeliveries.mailKey }).from(responseDeliveries).where(record);
+    const [current] = await tx.select({ key: responseDeliveries.mailKey, cancelRequested: responseDeliveries.cancelRequested })
+      .from(responseDeliveries).where(record);
     if (current?.key !== claim.key) return null;
+    if (current.cancelRequested) return reconcileAlertCancellation(tx, formId, responseId);
     const job = await storedMail(tx, claim.key);
     if (!job) return null;
     const canSubmit = Boolean(email && job.recipient.toLowerCase() === email.toLowerCase());
     const observed = await advanceMail(tx, claim.key, canSubmit, claim.firstAttempt);
     if (!observed) return null;
-    const state = observed.state;
-    const status: DeliveryStatus = state === "conflict" || state === "unconfirmed" ? "uncertain" : state;
-    const detail = state === "conflict" ? "The mail service reported a conflicting request. Fold will not submit it again."
-      : state === "unconfirmed" ? "Fold could not confirm that Neander saved this request. Check its status before trying again."
-      : status in alertDetails ? alertDetails[status as keyof typeof alertDetails] : null;
-    await tx.update(responseDeliveries).set({ status, detail, updatedAt: new Date() }).where(record);
-    return status;
+    const outcome = alertOutcome(observed.state);
+    await tx.update(responseDeliveries).set(outcome).where(record);
+    return outcome.status;
   });
 }

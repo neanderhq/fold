@@ -48,6 +48,11 @@ x-neander:
       required: false
       source: provisioned
       provider: SES
+    - service: web
+      name: NEANDER_AUTH_ACCOUNT_LINK_URL
+      required: false
+      source: provisioned
+      provider: IdentityPlatform
   probes:
     - path: /api/health
       success_status_range: 2xx

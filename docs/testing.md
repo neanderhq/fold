@@ -39,6 +39,10 @@ See `.github/workflows/check.yml` for executable setup.
 Existing builder/foundation/recovery tests remain under `scripts/`. They use
 fictional owners or isolated database schemas and clean up only their own records.
 The recovery suite uses real native emulator action codes and a loopback managed email inbox. It never sends real email.
+The built-app fixture also serves the workload metadata and account-link
+protocol. It checks the reset request's bearer audience and body, then asks the
+Auth emulator to issue a redeemable tenant code. The fixture represents local
+protocol behavior. Hosted IAM, code issuance and delivery are verified separately.
 Browser screenshots/reports belong in ignored `.cache/` unless deliberately
 reviewed, sanitized and committed as the template gallery.
 
@@ -57,6 +61,12 @@ viewport sizes, exercises keyboard and touch activation, and scans both alert
 states with axe-core. Set `FOLD_ALERT_ACTION_EVIDENCE` to an ignored output
 directory before running the built-runtime suite to save the viewport PNGs,
 hit-test measurements, and axe results.
+
+The built-runtime alert suite also checks opt-out against the signed cancellation
+fixture. It covers a queued job, an already claimed send, a missing receipt,
+legacy direct-send history, and bindings where cancellation is absent, denied or
+returns an invalid response. A restart test checks that Fold retries cancellation
+under the original key without re-submitting the alert.
 
 ## Editor workflow regressions
 

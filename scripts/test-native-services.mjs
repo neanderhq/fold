@@ -68,16 +68,46 @@ export async function startNativeFixtures() {
     admin = initializeApp({ projectId }, projectId);
     const manager = getAuth(admin).tenantManager();
     const tenant = await manager.createTenant({ displayName: "Fold isolated verification", emailSignInConfig: { enabled: true, passwordRequired: true } });
+    const auth = manager.authForTenant(tenant.tenantId);
     const events = [], requests = [], receipts = new Map();
+    const cancellationModes = new Map();
+    const accountRequests = [];
+    const accountLinkPath = "/cloud/auth/account-link";
     let mode = "ok";
+    let linkMode = "issue";
     const write = (response, status, data) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
     mail = createServer(async (request, response) => {
       if (request.url === "/fixture/events") return write(response, 200, events);
       if (request.url === "/fixture/requests") return write(response, 200, requests);
+      if (request.url === "/fixture/account-links") return write(response, 200, accountRequests);
+      const url = new URL(request.url, "http://127.0.0.1");
+      const audience = "http://" + request.headers.host + accountLinkPath;
+      if (url.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
+        assert.equal(request.headers["metadata-flavor"], "Google");
+        assert.equal(url.searchParams.get("audience"), audience);
+        const claims = Buffer.from(JSON.stringify({ aud: audience, exp: Math.floor(Date.now() / 1000) + 3600, sub: "123456" })).toString("base64url");
+        return response.writeHead(200, { "metadata-flavor": "Google" }).end("fold-fixture." + claims + ".signature");
+      }
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks).toString();
       const data = JSON.parse(body || "{}");
+      if (request.url === "/fixture/account-link-mode" && request.method === "POST") {
+        linkMode = data.mode;
+        return response.writeHead(204).end();
+      }
+      if (url.pathname === accountLinkPath && request.method === "POST") {
+        const match = /^Bearer fold-fixture\.([\w-]+)\.signature$/.exec(request.headers.authorization ?? "");
+        assert.ok(match, "The account-link request must authenticate as the workload");
+        assert.equal(JSON.parse(Buffer.from(match[1], "base64url").toString()).aud, audience);
+        assert.deepEqual(Object.keys(data).sort(), ["email", "purpose"]);
+        assert.equal(data.purpose, "reset");
+        accountRequests.push(data);
+        if (linkMode === "unavailable") return write(response, 503, { status: "unavailable" });
+        if (linkMode === "no_action") return write(response, 200, { status: "no_action" });
+        const link = new URL(await auth.generatePasswordResetLink(data.email));
+        return write(response, 200, { status: "issued", code: link.searchParams.get("oobCode") });
+      }
       if (request.url === "/fixture/mode" && request.method === "POST") {
         mode = data.mode;
         return response.writeHead(204).end();
@@ -88,15 +118,31 @@ export async function startNativeFixtures() {
         saved.receipt = data.status === "accepted" ? { status: "accepted", provider_message_id: randomUUID() } : { status: data.status };
         return response.writeHead(204).end();
       }
+      if (request.url === "/fixture/cancellation" && request.method === "POST") {
+        cancellationModes.set(data.key, data.mode);
+        return response.writeHead(204).end();
+      }
       const [, key] = /^\/v1\/send\/([A-Za-z0-9._:~-]+)$/.exec(request.url) ?? [];
       const isRead = request.method === "GET" && key;
-      if (!isRead && (request.url !== "/v1/send" || request.method !== "POST")) return write(response, 404, {});
+      const isCancellation = request.method === "DELETE" && key;
+      if (!isRead && !isCancellation && (request.url !== "/v1/send" || request.method !== "POST")) return write(response, 404, {});
       const signature = request.headers.authorization ?? "";
       assert.match(signature, /AWS4-HMAC-SHA256 Credential=fold-test-only\/\d{8}\/us-east-1\/execute-api\/aws4_request/);
       if (isRead) {
         requests.push({ method: "GET", key });
         const saved = receipts.get(key);
         return write(response, saved ? 200 : 404, saved?.receipt ?? {});
+      }
+      if (isCancellation) {
+        requests.push({ method: "DELETE", key });
+        const cancellation = cancellationModes.get(key);
+        if (cancellation === "absent") return write(response, 404, { message: "Not Found" });
+        if (cancellation === "denied") return write(response, 403, { message: "Forbidden" });
+        if (cancellation === "malformed") return write(response, 200, { status: "queued" });
+        const saved = receipts.get(key);
+        if (!saved) return write(response, 404, { error: "Unknown send attempt" });
+        if (saved.receipt.status === "queued") saved.receipt = { status: "cancelled" };
+        return write(response, saved.receipt.status === "cancelled" ? 200 : 409, saved.receipt);
       }
       const sendKey = request.headers["idempotency-key"];
       assert.match(sendKey, /^fold-[A-Za-z0-9-]+$/);
@@ -130,9 +176,12 @@ export async function startNativeFixtures() {
       NEANDER_AUTH_API_KEY: "fold-emulator-only", FIREBASE_AUTH_EMULATOR_HOST: emulated,
       AWS_REGION: "us-east-1", AWS_ACCESS_KEY_ID: "fold-test-only", AWS_SECRET_ACCESS_KEY: "fold-test-only",
       NEANDER_EMAIL_API_URL: address,
+      NEANDER_AUTH_ACCOUNT_LINK_URL: address + accountLinkPath,
+      GCE_METADATA_HOST: `127.0.0.1:${mailPort}`, METADATA_SERVER_DETECTION: "assume-present",
     };
     const host = process.platform === "darwin" ? "host.docker.internal" : "127.0.0.1";
     return { environment, runtimeEnvironment: { ...environment, FIREBASE_AUTH_EMULATOR_HOST: `${host}:${authPort}`,
-      NEANDER_EMAIL_API_URL: `http://${host}:${mailPort}` }, mail: address, close };
+      NEANDER_EMAIL_API_URL: `http://${host}:${mailPort}`, GCE_METADATA_HOST: `${host}:${mailPort}`,
+      NEANDER_AUTH_ACCOUNT_LINK_URL: `http://${host}:${mailPort}${accountLinkPath}` }, mail: address, close };
   } catch (error) { await close(); throw error; }
 }
