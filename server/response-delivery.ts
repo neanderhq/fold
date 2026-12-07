@@ -9,9 +9,11 @@ import { HttpError } from "./http";
 import { alertsEnabled, responseAlertMessage } from "./response-alerts";
 import { advanceMail, cancelAlertMail, queueMail, retryRejectedMail, storedMail, type MailJobState } from "./mail-jobs";
 import { mailConfigured } from "./managed-email";
+import { consumeRateLimit } from "./recovery-rate-limit";
 
 const mailWindow = 60 * 60_000;
 const retryWindow = 23 * mailWindow;
+const deploymentSubmissionsPerMinute = 600;
 
 async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
   const [owner] = await db.select({ email: user.email }).from(workspaces)
@@ -20,9 +22,22 @@ async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
 }
 
 export async function recordPublicResponse(formId: string, suppliedAnswers: unknown, sheetsAccess: SheetsAccess | null) {
-  return getDb().transaction(async db => {
+  const database = getDb();
+  const accepting = and(eq(forms.id, formId), eq(forms.isPublished, true), eq(forms.archived, false));
+  // Only published forms get counters, and the stored ID is canonical.
+  const [publicForm] = await database.select({ id: forms.id }).from(forms).where(accepting);
+  if (!publicForm) throw new HttpError(404, "This form is not accepting responses.");
+  const configured = Number(process.env.FOLD_FORM_SUBMISSIONS_PER_MINUTE);
+  const perForm = Number.isInteger(configured) && configured > 0 && configured <= deploymentSubmissionsPerMinute
+    ? configured : 60;
+  const formBudget = await consumeRateLimit(`public-submission:form:${publicForm.id}`, { window: 60, max: perForm });
+  if (!formBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
+  const deploymentBudget = await consumeRateLimit("public-submission:deployment", { window: 60, max: deploymentSubmissionsPerMinute });
+  if (!deploymentBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
+
+  return database.transaction(async db => {
     const [form] = await db.select().from(forms)
-      .where(and(eq(forms.id, formId), eq(forms.isPublished, true), eq(forms.archived, false))).for("update");
+      .where(accepting).for("update");
     if (!form?.published) throw new HttpError(404, "This form is not accepting responses.");
     const answers = parseAnswers(suppliedAnswers, form.published);
     const [response] = await db.insert(responses).values({ formId, answers, schemaSnapshot: form.published }).returning({ id: responses.id });
@@ -32,7 +47,7 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
       const email = await currentOwnerEmail(db, form.workspaceId);
       if (alertsEnabled(settings.alert, email)) {
         const message = responseAlertMessage(formId, response.id, email);
-        if (message) {
+        if (message && (await consumeRateLimit(`public-submission:alerts:${form.workspaceId}`, { window: 3600, max: 20 }, db)).allowed) {
           const mailKey = "fold-response-alert-" + response.id;
           await queueMail(db, mailKey, message, new Date(Date.now() + mailWindow), { responseId: response.id });
           await db.insert(responseDeliveries).values({ formId, responseId: response.id, kind: "alert", mailKey });
