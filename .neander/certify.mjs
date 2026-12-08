@@ -46,8 +46,8 @@ assert.ok(cookie, 'Managed sign-up establishes a session');
 let formId;
 let emailId;
 try {
-  const profile = await (await app('/api/me')).json();
-  assert.equal(profile.user.id, user.id);
+  const session = await (await app('/api/auth/get-session')).json();
+  assert.equal(session?.user?.id, user.id);
 
   const form = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
   assert.ok(form.id);
