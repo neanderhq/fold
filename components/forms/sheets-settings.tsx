@@ -15,7 +15,7 @@ export function SheetsSettings({ settings, busy, onAction }: {
   const { connection, mappingIssue, publishedFields, shareWith, code } = settings;
 
   return <Card className="min-w-0 shadow-none">
-    <CardHeader><CardTitle><h2 id="sheets-heading">Google Sheets</h2></CardTitle></CardHeader>
+    <CardHeader><CardTitle><h2 id="sheets-heading" className="text-base tracking-normal">Google Sheets</h2></CardTitle></CardHeader>
     <CardContent className="space-y-4">
       <p className="text-sm text-muted-foreground">Send selected answers from new responses to one spreadsheet. Existing responses stay in Fold.</p>
       <div role="status" aria-label="Sheets status" className="space-y-2 text-sm">
