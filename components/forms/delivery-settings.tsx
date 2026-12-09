@@ -44,7 +44,7 @@ export function DeliverySettings({ id }: { id: string }) {
   const alert = settings?.alert;
   return <OwnerShell navigation={<FormNav id={id} active="integrations" />}>
     <div className="mb-8">
-      <h1>Integrations</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">Integrations</h1>
       <p className="mt-3 text-muted-foreground">Choose where this form sends new responses.</p>
     </div>
     {error && <div className="mb-5"><ErrorNotice message={error} /></div>}
@@ -52,7 +52,7 @@ export function DeliverySettings({ id }: { id: string }) {
     {alert && <div className="grid items-start gap-6 md:grid-cols-2">
       <div className="min-w-0 space-y-6">
       <Card className="min-w-0 shadow-none">
-        <CardHeader><CardTitle><h2 id="alert-heading">Response alerts</h2></CardTitle></CardHeader>
+        <CardHeader><CardTitle><h2 id="alert-heading" className="text-base tracking-normal">Response alerts</h2></CardTitle></CardHeader>
         <CardContent aria-labelledby="alert-heading" className="space-y-4">
           <p className="text-sm text-muted-foreground">Email the workspace owner a private response link. Answers stay in Fold.</p>
           <div role="status" aria-label="Alert status" className="space-y-1 text-sm">
@@ -105,7 +105,7 @@ export function DeliveryActivity({ id, items, kind, paused = false, busy, onActi
   onAction: (body?: Record<string, unknown>) => Promise<void>;
 }) {
   return <Card className="min-w-0 shadow-none">
-    <CardHeader><CardTitle><h2>{kind === "alert" ? "Recent alerts" : "Recent Sheets writes"}</h2></CardTitle></CardHeader>
+    <CardHeader><CardTitle><h2 className="text-base tracking-normal">{kind === "alert" ? "Recent alerts" : "Recent Sheets writes"}</h2></CardTitle></CardHeader>
     <CardContent className="space-y-4 text-sm">
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void onAction()}>Refresh activity</Button>
       {items.length === 0 ? <p className="text-muted-foreground">No delivery attempts yet.</p>

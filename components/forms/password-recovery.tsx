@@ -57,7 +57,7 @@ export function PasswordRecovery({ reset = false, enabled }: { reset?: boolean; 
   }
   const title = done ? (reset ? "Password updated." : "Check your inbox.") : invalid && ready && enabled ? "Let’s get you a new link." : reset ? "Choose a new password." : "Forgot your password?";
   return <AuthShell titleId="recovery-title">
-    <h1 id="recovery-title">{title}</h1>
+    <h1 id="recovery-title" className="text-2xl font-semibold tracking-tight">{title}</h1>
     {!enabled ? <div className="fold-recovery-card mt-7"><p role="status">Password recovery is currently unavailable. Please try again later.</p></div>
       : !ready ? <div className="fold-recovery-card mt-7"><p role="status">Checking your link…</p></div>
       : done ? <div className="fold-recovery-card mt-7 space-y-5">
