@@ -23,8 +23,8 @@ const application = /^(?:\/((?!f\/).*))(?:\/)?$/;
 const policy = "object-src 'none'; base-uri 'self'";
 
 export function framingHeaders(pathname: string, demo = demoMode()): Record<string, string> {
+  if (demo) return { "Content-Security-Policy": `frame-ancestors ${demoFrameAncestors()}; ${policy}` };
   if (publicForm.test(pathname)) return { "Content-Security-Policy": `frame-ancestors *; ${policy}` };
   if (!application.test(pathname)) return {};
-  if (demo) return { "Content-Security-Policy": `frame-ancestors ${demoFrameAncestors()}; ${policy}` };
   return { "Content-Security-Policy": `frame-ancestors 'none'; ${policy}`, "X-Frame-Options": "DENY" };
 }

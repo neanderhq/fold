@@ -108,6 +108,9 @@ async function main() {
     assert.equal(response.headers.get("x-frame-options"), null);
     assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
     assert.match(response.headers.get("content-security-policy"), /^frame-ancestors https:\/\/app-staging\.neander\.ai;/);
+    const publicForm = await fetch(`${origin.origin}/f/${FORM}`);
+    assert.equal(publicForm.status, 200);
+    assert.equal(publicForm.headers.get("content-security-policy"), response.headers.get("content-security-policy"));
 
     const contexts = [];
     try {
@@ -187,6 +190,15 @@ async function main() {
       const resetForm = await fetch(`${origin.origin}/api/public/forms/${FORM}`);
       assert.equal(resetForm.status, 200);
       assert.equal((await resetForm.json()).title, "Customer feedback");
+
+      const externalParent = "https://external.example.test/fold-showcase-browser-test";
+      await firstPage.route(externalParent, route => route.fulfill({ contentType: "text/html", body:
+        `<iframe src="${publicOrigin}/f/${FORM}"></iframe>` }));
+      const blocked = firstPage.waitForEvent("console", {
+        predicate: message => message.type() === "error" && message.text().includes("frame-ancestors"),
+      });
+      await firstPage.goto(externalParent);
+      await blocked;
     } finally {
       await Promise.all(contexts.map(async context => {
         // A frame may still be fetching assets as the last assertion finishes.

@@ -62,7 +62,8 @@ test("demo framing allows the Neander origins and drops X-Frame-Options", () => 
   const headers = framingHeaders("/", true);
   assert.equal(headers["X-Frame-Options"], undefined);
   assert.match(headers["Content-Security-Policy"], /^frame-ancestors https:\/\/app\.neander\.ai .*; object-src 'none'; base-uri 'self'$/);
-  assert.deepEqual(framingHeaders("/f/abc", true), framingHeaders("/f/abc", false));
+  assert.deepEqual(framingHeaders("/f/abc", true), headers);
+  assert.deepEqual(framingHeaders("/f/abc/def", true), headers);
 });
 
 test("refuseInDemo blocks only in demo mode", async () => {
