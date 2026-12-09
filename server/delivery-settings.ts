@@ -3,6 +3,7 @@ import { after } from "next/server.js";
 import { isRecord, validId } from "../lib/form-schema";
 import { getDb } from "./db";
 import { HttpError, json, readJson } from "./http";
+import { refuseInDemo } from "./demo";
 import { forms, responseDeliveries, responseSettings } from "./schema";
 import { alertConfiguration, alertsEnabled, changeAlerts } from "./response-alerts";
 import { changeSheets, mappingIssue, publishedFields, sheetsUnavailable, type SheetsAccess } from "./google-sheets";
@@ -38,6 +39,8 @@ export async function deliverySettingsApi(request: Request, owner: Owner, worksp
   const body = await readJson(request);
   if (!isRecord(body) || typeof body.action !== "string") throw new HttpError(400, "Choose a delivery action.");
   const action = body.action;
+  // A demo can only turn deliveries off: no alert email, Sheets access or resend.
+  if (action !== "alert-disable" && action !== "sheets-disconnect") refuseInDemo();
   if (action === "retry") {
     const { responseId, kind } = body;
     if (!validId(responseId) || (kind !== "alert" && kind !== "sheets")) throw new HttpError(400, "Choose a delivery to retry.");

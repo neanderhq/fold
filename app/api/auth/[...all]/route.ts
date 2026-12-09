@@ -3,6 +3,7 @@ import { authenticate, getSession, signOut } from "@/server/auth";
 import { HttpError, endpoint, json, readJson, requireOrigin } from "@/server/http";
 import { confirmRecovery, recoveryConfiguration, requestRecovery, RESET_CONFIRMATION } from "@/server/password-recovery";
 import { recoveryRateStorage } from "@/server/recovery-rate-limit";
+import { refuseInDemo } from "@/server/demo";
 import { isRecord } from "@/lib/form-schema";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -20,6 +21,7 @@ export function POST(request: Request) {
     requireOrigin(request);
     const action = new URL(request.url).pathname.replace("/api/auth/", "");
     if (action === "sign-out") return signOut(request.headers);
+    if (action === "reset-password" || action === "request-password-reset") refuseInDemo();
     const body = await readJson(request);
     if (!isRecord(body)) throw new HttpError(400, "Enter valid account details.");
     if (action === "reset-password" || action === "request-password-reset") {

@@ -6,6 +6,7 @@ import { getDb } from "./db";
 import { resolveAuthBaseURL } from "./auth-base-url";
 import { account, session, user, workspaces } from "./schema";
 import { HttpError } from "./http";
+import { demoMode } from "./demo";
 import { identityRequest, tenantAuth } from "./managed-identity";
 
 const sessionLifetime = 7 * 24 * 60 * 60;
@@ -20,6 +21,8 @@ function cookieToken(headers: Headers) {
 }
 
 function cookieOptions(maxAge: number) {
+  // Neander embeds a demo deployment, so its session must also work in a cross-site frame.
+  if (demoMode()) return { httpOnly: true, sameSite: "none" as const, secure: true, partitioned: true, path: "/", maxAge };
   return { httpOnly: true, sameSite: "lax" as const, path: "/", maxAge,
     secure: new URL(resolveAuthBaseURL()!).protocol === "https:" };
 }

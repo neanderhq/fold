@@ -3,6 +3,7 @@ import { Hash } from "@smithy/core/serde";
 import { HttpRequest } from "@smithy/core/transport";
 import { SignatureV4 } from "@smithy/signature-v4";
 import { resolveAuthBaseURL } from "./auth-base-url";
+import { demoMode } from "./demo";
 
 export type MailMessage = { to: string; subject: string; text: string; html: string };
 export type MailReceipt =
@@ -15,6 +16,7 @@ type MailReply = MailReceipt | { status: "missing" } | { status: "conflict" } | 
 const credentials = defaultProvider();
 
 function emailEndpoint() {
+  if (demoMode()) return null;
   const origin = resolveAuthBaseURL();
   if (!process.env.AWS_REGION || !process.env.FOLD_APP_SECRET || !origin) return null;
   try {
@@ -63,6 +65,7 @@ export function cancelMailRequest(key: string): Promise<MailReply> {
 
 async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, body?: string): Promise<MailReply> {
   const endpoint = emailEndpoint(), region = process.env.AWS_REGION;
+  if (demoMode() && method === "POST") console.info("Fold demo: outbound email skipped");
   if (!endpoint || !region) return { status: "unavailable" };
   endpoint.pathname = endpoint.pathname.replace(/\/$/, "") + "/v1/send" + (method === "POST" ? "" : "/" + encodeURIComponent(key));
   try {

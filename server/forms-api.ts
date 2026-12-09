@@ -8,6 +8,7 @@ import { responseSummaries } from "./response-summary";
 import { getDb } from "./db";
 import { forms, responses } from "./schema";
 import { ensureWorkspace, requireOwner } from "./owner";
+import { refuseInDemo } from "./demo";
 import { endpoint, HttpError, json, readJson, requireOrigin } from "./http";
 
 function responseFilters(url: URL) {
@@ -83,6 +84,7 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
     const saving = path.length === 1 && request.method === "PATCH";
     const operation = path.length === 2 && request.method === "POST" && ["publish", "unpublish", "duplicate", "archive", "restore", "rename"].includes(action);
     if (!saving && !operation) throw new HttpError(405, "Method not allowed.");
+    if (action === "publish") refuseInDemo();
     const body = await readJson(request);
     return db.transaction(async (transaction) => {
       const [form] = await transaction.select().from(forms).where(owned).for("update");

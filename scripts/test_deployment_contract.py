@@ -26,6 +26,10 @@ class DeploymentExamplesTests(unittest.TestCase):
             'service': 'web', 'name': 'NEANDER_AUTH_ACCOUNT_LINK_URL', 'required': False,
             'source': 'provisioned', 'provider': 'IdentityPlatform',
         })
+        for name in ('NEANDER_TEMPLATE_DEMO', 'NEANDER_TEMPLATE_DEMO_FRAME_ANCESTORS'):
+            self.assertEqual(requirements.pop(name), {
+                'service': 'web', 'name': name, 'required': False, 'source': 'user', 'provider': None,
+            })
         self.assertEqual(set(requirements), {'DATABASE_URL', 'FOLD_APP_URL', 'FOLD_APP_SECRET', 'DEMO_PASSWORD'})
         self.assertEqual(requirements['DATABASE_URL']['provider'], 'Neon')
         self.assertEqual(requirements['FOLD_APP_URL']['binding'], 'public_origin')

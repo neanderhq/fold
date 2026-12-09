@@ -34,6 +34,7 @@ const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 await app('/api/forms', 401);
+await app('/neander-demo', 404);
 
 const account = await app('/api/auth/sign-up/email', 200, 'POST', {
   name: 'Fictional Fold reviewer', email: inbox, password: `Fold-${randomUUID()}`,

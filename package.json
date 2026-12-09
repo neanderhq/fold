@@ -11,7 +11,7 @@
     "build": "next build && node .neander/prepare-standalone.mjs",
     "start": "node .next/standalone/server.js",
     "check": "tsc --noEmit",
-    "test": "node --test scripts/test-form-schema.mjs scripts/test-password-recovery-unit.mjs scripts/test-auth-origin.mjs scripts/test-alert-email.mjs",
+    "test": "node --test scripts/test-form-schema.mjs scripts/test-password-recovery-unit.mjs scripts/test-auth-origin.mjs scripts/test-alert-email.mjs scripts/test-demo-mode.mjs",
     "test:policy": "python3 scripts/check_repository.py",
     "verify": "pnpm run check && pnpm run test && pnpm run test:policy && pnpm run build",
     "db:migrate": "node --env-file-if-exists=.env.local .neander/migrate.mjs",

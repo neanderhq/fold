@@ -50,12 +50,12 @@ async function main() {
     }
     throw new Error("Fold runtime did not become ready");
   }
-  async function start(url) {
+  async function start(url, extra = {}) {
     const runtime = new URL(url);
     if (!local && process.platform === "darwin") runtime.hostname = "host.docker.internal";
     const environment = {
       ...(local ? fixtures.environment : fixtures.runtimeEnvironment),
-      DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret,
+      DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret, ...extra,
     };
     if (local) {
       child = spawn(process.execPath, [".next/standalone/server.js"], {
@@ -95,6 +95,99 @@ async function main() {
     return { ...process.env, ...fixtures.environment, DATABASE_URL: url, NEANDER_TEMPLATE_TEST_DATABASE_URL: url,
       FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret, PLAYWRIGHT_MODULE: "playwright" };
   }
+  async function verifyDemo(url) {
+    await run(process.execPath, [resolve(".neander/migrate.mjs")], { env: fixtureEnv(url) });
+    await run("pnpm", ["db:seed"], { env: fixtureEnv(url) });
+    const parent = "https://app-staging.neander.ai/fold-showcase-browser-test";
+    const publicOrigin = `https://localhost:${origin.port}`;
+    const preview = { FOLD_APP_URL: publicOrigin, NEANDER_TEMPLATE_DEMO: "iframe",
+      NEANDER_TEMPLATE_DEMO_FRAME_ANCESTORS: new URL(parent).origin };
+    await start(url, preview);
+    assert.equal((await fetch(origin.origin + "/neander-demo", { redirect: "manual" })).status, 404);
+    const response = await fetch(origin.origin + "/");
+    assert.equal(response.headers.get("x-frame-options"), null);
+    assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
+    assert.match(response.headers.get("content-security-policy"), /^frame-ancestors https:\/\/app-staging\.neander\.ai;/);
+
+    const contexts = [];
+    try {
+      async function visitor(name) {
+        const context = await browser.newContext();
+        contexts.push(context);
+        const page = await context.newPage();
+        await page.route(parent, route => route.fulfill({ contentType: "text/html", body:
+          `<iframe title="Fold live demo" src="${publicOrigin}/" sandbox="allow-scripts allow-same-origin allow-forms" width="960" height="750"></iframe>` }));
+        // Present distinct HTTPS sites to Chromium while forwarding every Fold request
+        // to the real standalone app. The browser enforces its normal framing and cookies.
+        await page.route(`${publicOrigin}/**`, async route => {
+          const requestUrl = new URL(route.request().url());
+          const localUrl = new URL(requestUrl.pathname + requestUrl.search, origin);
+          const headers = await route.request().allHeaders();
+          delete headers.host;
+          const response = await route.fetch({ url: localUrl.href, headers, maxRedirects: 0 });
+          if (requestUrl.pathname === "/api/auth/sign-up/email" && response.ok()) {
+            const session = response.headersArray().find(header =>
+              header.name.toLowerCase() === "set-cookie" && header.value.startsWith("fold.session="));
+            assert.ok(session && /; secure(?:;|$)/i.test(session.value)
+              && /; samesite=none(?:;|$)/i.test(session.value) && /; partitioned(?:;|$)/i.test(session.value),
+            "Normal sign-up must issue a frame-compatible session");
+          }
+          await route.fulfill({ response });
+        });
+        await page.goto(parent);
+        const frame = page.frameLocator('iframe[title="Fold live demo"]');
+        await frame.getByRole("heading", { name: "Log in to Fold" }).waitFor();
+        await frame.getByRole("button", { name: "New to Fold? Create an account." }).click();
+        await frame.getByLabel("Your name").fill(name);
+        await frame.getByLabel("Email", { exact: true }).fill(`${name.toLowerCase()}@fold-showcase.test`);
+        await frame.getByLabel("Password", { exact: true }).fill(`Fictional-${randomUUID()}`);
+        const registration = page.waitForResponse(response => response.url().endsWith("/api/auth/sign-up/email"));
+        await frame.getByRole("button", { name: "Create your workspace" }).click();
+        const signedIn = await registration;
+        assert.equal(signedIn.status(), 200, `The in-frame sign-up returned HTTP ${signedIn.status()}`);
+        await frame.getByRole("heading", { name: "Your first form starts here" }).waitFor();
+        await page.reload();
+        await frame.getByRole("heading", { name: "Your first form starts here" }).waitFor();
+        return { page, frame };
+      }
+      const { page: firstPage, frame: first } = await visitor("Avery");
+      await first.getByRole("button", { name: "Create a form", exact: true }).click();
+      const creation = firstPage.waitForResponse(response => response.url() === publicOrigin + "/api/forms"
+        && response.request().method() === "POST");
+      await first.getByRole("button", { name: /Customer feedback/ }).click();
+      const created = await creation;
+      assert.equal(created.status(), 201);
+      const { id: formId } = await created.json();
+      assert.match(formId, /^[a-f0-9-]{36}$/);
+      await first.getByLabel("Form title").fill("Avery's imaginary form");
+      await first.getByRole("status", { name: "Draft save status" }).getByText("All changes saved").waitFor();
+      const { frame: second } = await visitor("Mika");
+      assert.equal(await second.getByText("Avery's imaginary form", { exact: true }).count(), 0);
+      const ownerStatus = await first.locator("body").evaluate(async (_body, id) => (await fetch(`/api/forms/${id}`)).status, formId);
+      assert.equal(ownerStatus, 200);
+      const otherStatus = await second.locator("body").evaluate(async (_body, id) => (await fetch(`/api/forms/${id}`)).status, formId);
+      assert.equal(otherStatus, 404);
+      const forbidden = await first.locator("body").evaluate(async (_body, id) => (await fetch(`/api/forms/${id}/publish`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+      })).status, formId);
+      assert.equal(forbidden, 403);
+
+      const reset = await temporaryDb("showcase_reset");
+      await run(process.execPath, [resolve(".neander/migrate.mjs")], { env: fixtureEnv(reset) });
+      await run("pnpm", ["db:seed"], { env: fixtureEnv(reset) });
+      await stop();
+      await start(reset, preview);
+      await firstPage.reload();
+      await first.getByRole("heading", { name: "Log in to Fold" }).waitFor();
+      const resetForm = await fetch(`${origin.origin}/api/public/forms/${FORM}`);
+      assert.equal(resetForm.status, 200);
+      assert.equal((await resetForm.json()).title, "Customer feedback");
+    } finally {
+      await Promise.all(contexts.map(context => context.close()));
+      await stop();
+    }
+    console.log("FOLD_DEMO_PASSED: normal signup in the shared iframe, private drafts, and blocked publishing");
+  }
   async function json(response, status = 200) {
     assert.equal(response.status(), status, await response.text());
     return response.json();
@@ -104,6 +197,10 @@ async function main() {
     await db.connect(); connected = true;
     fixtures = await startNativeFixtures();
     browser = await chromium.launch();
+    if (process.argv.includes("--showcase-only")) {
+      await verifyDemo(await temporaryDb("demo"));
+      return;
+    }
     const migrate = resolve(".neander/migrate.mjs");
 
     const empty = await temporaryDb("empty");
@@ -228,6 +325,8 @@ async function main() {
     await run(process.execPath, ["scripts/test-delivery-browser.cjs"], { env: mailEnv });
     await stop(); await start(databaseUrl);
     await run(process.execPath, ["scripts/test-delivery-browser.cjs", "--resume"], { env: mailEnv });
+    await stop();
+    await verifyDemo(await temporaryDb("demo"));
     console.log("PASS: Fold production runtime, managed fixtures, empty first use, historical upgrade, separate seed and restart, and desktop/mobile suites");
   } finally {
     await browser?.close();

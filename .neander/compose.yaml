@@ -53,6 +53,16 @@ x-neander:
       required: false
       source: provisioned
       provider: IdentityPlatform
+    - service: web
+      name: NEANDER_TEMPLATE_DEMO
+      required: false
+      source: user
+      provider: null
+    - service: web
+      name: NEANDER_TEMPLATE_DEMO_FRAME_ANCESTORS
+      required: false
+      source: user
+      provider: null
   probes:
     - path: /api/health
       success_status_range: 2xx
