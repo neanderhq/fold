@@ -25,7 +25,7 @@ same workflow. The source is available under MIT. Neander provides the hosted ru
   archive and restore. Edit labels and choices directly; keep advanced question
   settings out of the way. Add, duplicate and drag blocks, or use arrow buttons.
 - Classic, Paper and Meadow appearance presets, reflected in the preview and
-  saved with the published form. Paper uses Georgia headings; the others use Inter.
+  saved with the published form. Classic uses the stock neutral theme. Paper uses Georgia headings; the others use the system font.
 - Public forms and iframe embeds; private response lists/details, filtering,
   pagination and CSV export. Ratings and choices have summaries over all filtered
   responses, with historical question versions kept separate. Responses retain

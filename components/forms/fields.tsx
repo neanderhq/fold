@@ -50,7 +50,7 @@ function AnswerField({ block, id, value, set, disabled, state }: { block: FormBl
 export function FormFields({ blocks, answers, onChange, disabled = false, prefix = "", errors = {} }: { blocks: FormBlock[]; answers: Answers; onChange: (answers: Answers) => void; disabled?: boolean; prefix?: string; errors?: Record<string, string> }) {
   return <>{blocks.map(block => {
     const id = `${prefix}${block.id}`, value = answers[block.id];
-    if (isContent(block)) return block.type === "heading" ? <h2 key={id} className="break-words text-xl">{block.label}</h2> : <p key={id} className="whitespace-pre-wrap break-words text-muted-foreground">{block.label}</p>;
+    if (isContent(block)) return block.type === "heading" ? <h2 key={id} className="break-words text-lg font-semibold tracking-normal">{block.label}</h2> : <p key={id} className="whitespace-pre-wrap break-words text-muted-foreground">{block.label}</p>;
     const state: FieldState = { "aria-describedby": [block.description ? `${id}-help` : "", errors[block.id] ? `${id}-error` : ""].filter(Boolean).join(" ") || undefined, "aria-invalid": Boolean(errors[block.id]) };
     return <div key={id} id={`${id}-field`} data-field-id={block.id} className="fold-field min-w-0 space-y-3">
       <Label htmlFor={id} id={`${id}-label`} className="block break-words text-base font-semibold leading-relaxed">{block.label} {block.required ? <span aria-label="required" className="text-destructive">*</span> : <span className="text-sm font-normal text-muted-foreground">(optional)</span>}</Label>
@@ -63,5 +63,5 @@ export function FormFields({ blocks, answers, onChange, disabled = false, prefix
 }
 
 export function FormHeading({ schema }: { schema: FormSchema }) {
-  return <header className="space-y-4">{schema.logoUrl && safeLogo(schema.logoUrl) && <img src={schema.logoUrl} alt="Form logo" referrerPolicy="no-referrer" className="max-h-20 max-w-48 object-contain" />}<h1 className="break-words">{schema.title}</h1>{schema.description && <p className="whitespace-pre-wrap break-words text-muted-foreground">{schema.description}</p>}</header>;
+  return <header className="space-y-4">{schema.logoUrl && safeLogo(schema.logoUrl) && <img src={schema.logoUrl} alt="Form logo" referrerPolicy="no-referrer" className="max-h-20 max-w-48 object-contain" />}<h1 className="break-words text-2xl font-semibold tracking-tight">{schema.title}</h1>{schema.description && <p className="whitespace-pre-wrap break-words text-muted-foreground">{schema.description}</p>}</header>;
 }
