@@ -1,43 +1,84 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eq } from "drizzle-orm";
+import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { exportResponses } from "../server/response-export.ts";
 import { responses } from "../server/schema.ts";
 
 const formId = "00000000-0000-4000-8000-000000000001";
-const filters = eq(responses.formId, formId);
+const search = "%form%";
+const filters = and(
+  eq(responses.formId, formId),
+  sql`(${responses.answers}::text ilike ${search} or ${responses.schemaSnapshot}::text ilike ${search})`,
+  gte(responses.createdAt, new Date("2026-01-01T00:00:00.000Z")),
+  lt(responses.createdAt, new Date("2026-01-02T00:00:00.000Z")),
+);
 const dialect = new PgDialect();
+
+function countHistoricalColumns(records) {
+  const fields = new Set();
+  for (const { schemaSnapshot } of records) {
+    for (const block of schemaSnapshot.blocks ?? [schemaSnapshot.question]) {
+      if (block && block.type !== "heading" && block.type !== "description") {
+        fields.add(JSON.stringify([block.id, block.label]));
+      }
+    }
+  }
+  return fields.size;
+}
 
 function exportFixture({ count, bytes, columns, records = [] }) {
   const calls = [];
+  const historicalColumns = columns ?? countHistoricalColumns(records);
+  const expectedPredicate = dialect.sqlToQuery(filters);
   const db = {
     transaction(run, config) {
       assert.deepEqual(config, { isolationLevel: "repeatable read", accessMode: "read only" });
       return run({
         async execute(query) {
-          const { sql, params } = dialect.sqlToQuery(query);
-          assert.ok(params.includes(formId));
+          const { sql: statement, params } = dialect.sqlToQuery(query);
+          const normalized = statement.replace(/\s+/g, " ");
           if (calls.length === 0) {
             calls.push("payload budget");
-            assert.match(sql, /octet_length/);
-            assert.match(sql, /limit \$\d+/);
-            assert.ok(params.includes(10_001));
+            const scope = dialect.sqlToQuery(sql`from ${responses} where ${filters} limit ${10_001}`);
+            assert.ok(normalized.includes(`${scope.sql} ) as payload`));
+            assert.deepEqual(params, scope.params);
+            assert.match(normalized, /octet_length/);
             return { rows: [{ count, bytes: String(bytes) }] };
           }
           assert.deepEqual(calls, ["payload budget"]);
           calls.push("column budget");
-          assert.match(sql, /count\(distinct \(block->>'id', block->>'label'\)\)/);
-          assert.match(sql, /limit \$\d+/);
-          return { rows: [{ columns }] };
+          const scope = dialect.sqlToQuery(sql`from ${responses} where ${filters} limit ${10_000}`);
+          assert.ok(normalized.includes(`${scope.sql} ) as matched`));
+          assert.deepEqual(params, scope.params);
+          // Check the SQL contract before modeling its result from the fixtures.
+          assert.match(normalized, /select count\(distinct \(block->>'id', block->>'label'\)\)::int as columns from /);
+          const snapshot = dialect.sqlToQuery(sql`select ${responses.schemaSnapshot} as snapshot`).sql;
+          assert.ok(normalized.includes(`${snapshot} ${scope.sql}`));
+          const fields = [
+            "cross join lateral jsonb_array_elements(coalesce(",
+            "matched.snapshot->'blocks', jsonb_build_array(matched.snapshot->'question')",
+            ")) as fields(block)",
+            "where block->>'type' not in ('heading', 'description')",
+          ].join(" ");
+          assert.ok(normalized.trimEnd().endsWith(fields));
+          return { rows: [{ columns: historicalColumns }] };
         },
         select() {
           calls.push("fetch records");
+          let fetchPredicate;
           return {
-            from() { return this; },
-            where() { return this; },
+            from(table) {
+              assert.equal(table, responses);
+              return this;
+            },
+            where(predicate) {
+              fetchPredicate = dialect.sqlToQuery(predicate);
+              return this;
+            },
             orderBy() { return this; },
             limit(cap) {
+              assert.deepEqual(fetchPredicate, expectedPredicate);
               assert.equal(cap, 10_000);
               return records;
             },
@@ -46,7 +87,7 @@ function exportFixture({ count, bytes, columns, records = [] }) {
       });
     },
   };
-  return { db, calls };
+  return { db, calls, historicalColumns };
 }
 
 test("export rejects over-budget results before fetching response records", async () => {
@@ -61,22 +102,37 @@ test("export rejects over-budget results before fetching response records", asyn
   }
 });
 
+test("export rejects more than 10,000 matches before inspecting historical columns", async () => {
+  const { db, calls } = exportFixture({ count: 10_001, bytes: 10_001 * 100 });
+  await assert.rejects(exportResponses(db, filters), {
+    status: 400,
+    message: "Narrow the date range to export at most 10,000 responses.",
+  });
+  assert.deepEqual(calls, ["payload budget"]);
+});
+
 test("export streams historical columns and spreadsheet-safe answers within budget", async () => {
   const id = "00000000-0000-4000-8000-000000000002";
   const question = { id, type: "short_text", label: "Old label", required: false };
+  const heading = { id: "00000000-0000-4000-8000-000000000003", type: "heading", text: "Section" };
+  const description = { id: "00000000-0000-4000-8000-000000000004", type: "description", text: "Details" };
   const createdAt = new Date("2026-01-01T00:00:00.000Z");
   const records = [
-    { id: "new", formId, createdAt, schemaSnapshot: { title: "Form", blocks: [{ ...question, label: "New label" }] }, answers: { [id]: "Current" } },
+    { id: "new", formId, createdAt, schemaSnapshot: { title: "Form", blocks: [heading, { ...question, label: "New label" }, description] }, answers: { [id]: "Current" } },
     { id: "old", formId, createdAt, schemaSnapshot: { title: "Form", question }, answers: { [id]: '+1 "quoted"' } },
+    { id: "older", formId, createdAt, schemaSnapshot: { title: "Form", question }, answers: { [id]: "Earlier" } },
   ];
-  const { db, calls } = exportFixture({ count: 2, bytes: 400, columns: 2, records });
+  const { db, calls, historicalColumns } = exportFixture({ count: records.length, bytes: 1_000, records });
   const body = await exportResponses(db, filters);
   assert.deepEqual(calls, ["payload budget", "column budget", "fetch records"]);
   const csv = await new Response(body).text();
+  const [header] = csv.split("\r\n");
+  assert.equal(header.split(",").slice(3).length, historicalColumns);
   assert.equal(csv, [
     `"Response ID","Submitted (UTC)","Form title","New label [${id}]","Old label [${id}]"`,
     `"new","${createdAt.toISOString()}","Form","Current",""`,
     `"old","${createdAt.toISOString()}","Form","","'+1 ""quoted"""`,
+    `"older","${createdAt.toISOString()}","Form","","Earlier"`,
     "",
   ].join("\r\n"));
 });
