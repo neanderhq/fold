@@ -8,7 +8,7 @@ import { ErrorNotice } from "./shared";
 import { FormFields, FormHeading } from "./fields";
 
 export function FormConfirmation({ schema, preview = false }: { schema: FormSchema; preview?: boolean }) {
-  return <div role="status" className="py-12"><span className="mb-6 inline-flex rounded-full bg-success p-3 text-success-foreground"><Check className="size-6" /></span><h1>Thank you!</h1><p className="mt-4 whitespace-pre-wrap break-words text-muted-foreground">{schema.confirmation || "Your response has been saved."}</p>{preview && <p className="mt-6 text-sm text-muted-foreground">Preview only — no response was stored.</p>}</div>;
+  return <div role="status" className="py-12"><span className="mb-6 inline-flex rounded-full bg-primary p-3 text-primary-foreground"><Check className="size-6" /></span><h1 className="text-2xl font-semibold tracking-tight">Thank you!</h1><p className="mt-4 whitespace-pre-wrap break-words text-muted-foreground">{schema.confirmation || "Your response has been saved."}</p>{preview && <p className="mt-6 text-sm text-muted-foreground">Preview only — no response was stored.</p>}</div>;
 }
 
 export function FormBody({ schema, answers, onChange, onComplete, busy = false, error = "", preview = false }: { schema: FormSchema; answers: Answers; onChange: (answers: Answers) => void; onComplete: () => void; busy?: boolean; error?: string; preview?: boolean }) {
