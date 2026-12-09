@@ -106,6 +106,11 @@ async function main() {
     browser = await chromium.launch();
     const migrate = resolve(".neander/migrate.mjs");
 
+    const limits = await temporaryDb("submission_limits");
+    const limitsEnv = fixtureEnv(limits);
+    await run(process.execPath, [migrate], { env: limitsEnv });
+    await run(process.execPath, ["--test", "scripts/template.test.mjs"], { env: limitsEnv });
+
     const empty = await temporaryDb("empty");
     await run(process.execPath, [migrate], { env: fixtureEnv(empty) });
     await start(empty);

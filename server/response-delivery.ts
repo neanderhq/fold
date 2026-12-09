@@ -32,14 +32,15 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
     ? configured : 60;
   const formBudget = await consumeRateLimit(`public-submission:form:${publicForm.id}`, { window: 60, max: perForm });
   if (!formBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
-  const deploymentBudget = await consumeRateLimit("public-submission:deployment", { window: 60, max: deploymentSubmissionsPerMinute });
-  if (!deploymentBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
 
   return database.transaction(async db => {
     const [form] = await db.select().from(forms)
       .where(accepting).for("update");
     if (!form?.published) throw new HttpError(404, "This form is not accepting responses.");
     const answers = parseAnswers(suppliedAnswers, form.published);
+    const deploymentBudget = await consumeRateLimit("public-submission:deployment", { window: 60, max: deploymentSubmissionsPerMinute }, db);
+    if (!deploymentBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
+
     const [response] = await db.insert(responses).values({ formId, answers, schemaSnapshot: form.published }).returning({ id: responses.id });
     const [settings] = await db.select().from(responseSettings).where(eq(responseSettings.formId, formId));
     const kinds: DeliveryKind[] = [];
