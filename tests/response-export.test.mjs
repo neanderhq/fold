@@ -41,9 +41,10 @@ function exportFixture({ count, bytes, columns, records = [] }) {
           if (calls.length === 0) {
             calls.push("payload budget");
             const scope = dialect.sqlToQuery(sql`from ${responses} where ${filters} limit ${10_001}`);
-            assert.ok(normalized.includes(`${scope.sql} ) as payload`));
+            assert.match(normalized, /coalesce\(sum\(payload\.bytes\), 0\) as bytes from \(/);
+            const payload = dialect.sqlToQuery(sql`select octet_length(${responses.schemaSnapshot}::text)::bigint + octet_length(${responses.answers}::text) as bytes`).sql;
+            assert.ok(normalized.includes(`${payload} ${scope.sql} ) as payload`));
             assert.deepEqual(params, scope.params);
-            assert.match(normalized, /octet_length/);
             return { rows: [{ count, bytes: String(bytes) }] };
           }
           assert.deepEqual(calls, ["payload budget"]);
@@ -125,7 +126,9 @@ test("export streams historical columns and spreadsheet-safe answers within budg
   const { db, calls, historicalColumns } = exportFixture({ count: records.length, bytes: 1_000, records });
   const body = await exportResponses(db, filters);
   assert.deepEqual(calls, ["payload budget", "column budget", "fetch records"]);
-  const csv = await new Response(body).text();
+  const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+  assert.deepEqual(bytes.subarray(0, 3), Uint8Array.of(0xef, 0xbb, 0xbf));
+  const csv = new TextDecoder().decode(bytes);
   const [header] = csv.split("\r\n");
   assert.equal(header.split(",").slice(3).length, historicalColumns);
   assert.equal(csv, [
