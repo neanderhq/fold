@@ -183,7 +183,11 @@ async function main() {
       assert.equal(resetForm.status, 200);
       assert.equal((await resetForm.json()).title, "Customer feedback");
     } finally {
-      await Promise.all(contexts.map(context => context.close()));
+      await Promise.all(contexts.map(async context => {
+        // A frame may still be fetching assets as the last assertion finishes.
+        await Promise.all(context.pages().map(page => page.unrouteAll({ behavior: "ignoreErrors" })));
+        await context.close();
+      }));
       await stop();
     }
     console.log("FOLD_DEMO_PASSED: normal signup in the shared iframe, private drafts, and blocked publishing");
