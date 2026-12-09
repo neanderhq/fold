@@ -137,6 +137,7 @@ async function main() {
         await page.goto(parent);
         const frame = page.frameLocator('iframe[title="Fold live demo"]');
         await frame.getByRole("heading", { name: "Log in to Fold" }).waitFor();
+        await frame.getByRole("status").getByText("Shared demo — use fictional data.", { exact: true }).waitFor();
         await frame.getByRole("button", { name: "New to Fold? Create an account." }).click();
         await frame.getByLabel("Your name").fill(name);
         await frame.getByLabel("Email", { exact: true }).fill(`${name.toLowerCase()}@fold-showcase.test`);

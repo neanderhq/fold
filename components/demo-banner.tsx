@@ -6,5 +6,5 @@ export function DemoBanner() {
   const [demo, setDemo] = useState(false);
   useEffect(() => setDemo(document.cookie.split(";").some(cookie => cookie.trim() === "neander-demo=1")), []);
   if (!demo) return null;
-  return <p role="status" className="bg-muted px-4 py-1.5 text-center text-xs text-muted-foreground">Demo — changes reset daily.</p>;
+  return <p role="status" className="bg-muted px-4 py-1.5 text-center text-xs text-muted-foreground">Shared demo — use fictional data.</p>;
 }
