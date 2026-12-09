@@ -134,10 +134,13 @@ async function main() {
           }
           await route.fulfill({ response });
         });
+        const warning = "Shared demo — use fictional data.";
+        await page.goto(publicOrigin);
+        await page.getByText(warning, { exact: true }).waitFor();
+
         await page.goto(parent);
         const frame = page.frameLocator('iframe[title="Fold live demo"]');
         await frame.getByRole("heading", { name: "Log in to Fold" }).waitFor();
-        await frame.getByRole("status").getByText("Shared demo — use fictional data.", { exact: true }).waitFor();
         await frame.getByRole("button", { name: "New to Fold? Create an account." }).click();
         await frame.getByLabel("Your name").fill(name);
         await frame.getByLabel("Email", { exact: true }).fill(`${name.toLowerCase()}@fold-showcase.test`);
@@ -149,6 +152,7 @@ async function main() {
         await frame.getByRole("heading", { name: "Your first form starts here" }).waitFor();
         await page.reload();
         await frame.getByRole("heading", { name: "Your first form starts here" }).waitFor();
+        assert.equal(await frame.getByText(warning, { exact: true }).count(), 0);
         return { page, frame };
       }
       const { page: firstPage, frame: first } = await visitor("Avery");
