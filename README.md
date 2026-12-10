@@ -31,6 +31,10 @@ same workflow. The source is available under MIT. Neander provides the hosted ru
   responses, with historical question versions kept separate. Responses retain
   the schema used at submission.
 - PostgreSQL migrations, fictional sample forms/responses and isolated tests.
+
+For large CSV exports, the owner API accepts `batch=1` through `batch=100` on
+the export route. Follow each `Link` header with `rel="next"` to download the
+remaining responses. Keep the same date and search filters across batches.
 - Password recovery and opt-in response alerts through Neander-managed email.
   Opting out stops new alerts and asks Neander to cancel alerts still queued.
   If Neander already claimed an alert or cannot confirm cancellation, the activity

@@ -85,6 +85,39 @@ try {
   assert.ok(csv.data.includes("Original short_text")); assert.ok(csv.data.includes("Updated consent")); assert.ok(csv.data.includes("'=SUM(1,2)")); assert.ok(csv.data.includes('""Quoted""')); checks += 4;
   const filteredCsv = (await request(`${path}/export?q=Long%20fictional`, { cookie: first })).data;
   assert.ok(!filteredCsv.includes("Updated consent")); checks++;
+  const exportedIds = [];
+  let nextBatch = `${path}/export?batch=7&from=${today}&to=${today}`;
+  for (let pageIndex = 0; nextBatch; pageIndex++) {
+    assert.ok(pageIndex < 4, "a batch must advance its cursor");
+    const result = await request(nextBatch, { cookie: first });
+    exportedIds.push(...Array.from(result.data.matchAll(/^"([0-9a-f-]{36})",/gm), match => match[1]));
+    const link = result.response.headers.get("link");
+    nextBatch = link?.match(/^<([^>]+)>; rel="next"$/)?.[1];
+    if (link) assert.ok(nextBatch, "an export continuation must be a valid relative link");
+  }
+  assert.deepEqual(exportedIds.sort(), [...pageOne.records, ...pageTwo.records].map(record => record.id).sort());
+  await request(`${path}/export?batch=7`, { cookie: second, expected: 404 });
+  await request(`${path}/export?after=${original.id}`, { cookie: first, expected: 400 });
+
+  // Hidden test fixtures exercise each size cap below the independent 10,000-row limit.
+  const bytesForm = (await request("/api/forms", { method: "POST", cookie: first, body: {}, expected: 201 })).data;
+  const longQuestion = { id: randomUUID(), type: "long_text", label: "Fixture message", required: false };
+  const byteSchema = { title: "Byte budget fixture", blocks: [longQuestion] };
+  await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers)
+    SELECT $1, $2::jsonb, jsonb_build_object($3::text, CASE WHEN n=1 THEN 'Kept byte fixture' ELSE repeat('x', 5000) END)
+    FROM generate_series(1,2000) n`, [bytesForm.id, JSON.stringify(byteSchema), longQuestion.id]);
+  const byteRejection = await request(`/api/forms/${bytesForm.id}/export`, { cookie: first, expected: 400 });
+  assert.match(JSON.stringify(byteRejection.data), /export is too large/);
+  assert.match((await request(`/api/forms/${bytesForm.id}/export?q=Kept%20byte%20fixture`, { cookie: first })).data, /Kept byte fixture/);
+
+  const cellsForm = (await request("/api/forms", { method: "POST", cookie: first, body: {}, expected: 201 })).data;
+  const cellSchemas = Array.from({ length: 30 }, (_, index) => ({ title: `Column family ${index} only`, blocks: Array.from({ length: 30 }, (_, column) => ({ id: randomUUID(), type: "short_text", label: `Question ${column}`, required: false })) }));
+  await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers)
+    SELECT $1, schema, '{}'::jsonb FROM jsonb_array_elements($2::jsonb) version(schema) CROSS JOIN generate_series(1,20)`,
+    [cellsForm.id, JSON.stringify(cellSchemas)]);
+  const cellRejection = await request(`/api/forms/${cellsForm.id}/export`, { cookie: first, expected: 400 });
+  assert.match(JSON.stringify(cellRejection.data), /export is too large/);
+  assert.match((await request(`/api/forms/${cellsForm.id}/export?q=Column%20family%200%20only`, { cookie: first })).data, /Column family 0 only/);
   const copy = (await request(`${path}/duplicate`, { method: "POST", cookie: first, body: {}, expected: 201 })).data;
   assert.notEqual(copy.id, form.id); assert.equal(copy.isPublished, false); assert.equal((await request(`/api/forms/${copy.id}/responses?page=1`, { cookie: first })).data.total, 0); checks += 3;
   const bulkSchema = { title: "Synthetic export-limit fixture", question: { id: randomUUID(), type: "short_text", label: "Fictional", required: false } };

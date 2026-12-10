@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { and, eq, gte, lt, sql } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
-import { exportResponses } from "../server/response-export.ts";
-import { responses } from "../server/schema.ts";
+import { require as requireTsx } from "tsx/cjs/api";
+
+const { and, eq, gte, lt, sql } = requireTsx("drizzle-orm", import.meta.url);
+const { PgDialect } = requireTsx("drizzle-orm/pg-core", import.meta.url);
+const { exportResponses } = requireTsx("../server/response-export.ts", import.meta.url);
+const { responses } = requireTsx("../server/schema.ts", import.meta.url);
 
 const formId = "00000000-0000-4000-8000-000000000001";
 const search = "%form%";
@@ -124,7 +126,7 @@ test("export streams historical columns and spreadsheet-safe answers within budg
     { id: "older", formId, createdAt, schemaSnapshot: { title: "Form", question }, answers: { [id]: "Earlier" } },
   ];
   const { db, calls, historicalColumns } = exportFixture({ count: records.length, bytes: 1_000, records });
-  const body = await exportResponses(db, filters);
+  const { body } = await exportResponses(db, filters);
   assert.deepEqual(calls, ["payload budget", "column budget", "fetch records"]);
   const bytes = new Uint8Array(await new Response(body).arrayBuffer());
   assert.deepEqual(bytes.subarray(0, 3), Uint8Array.of(0xef, 0xbb, 0xbf));

@@ -65,8 +65,20 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
           return json(record);
         }
         if (action === "export") {
-          const csv = await exportResponses(db, filters);
-          return new Response(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fold-${formId}.csv"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+          const requestedBatch = url.searchParams.get("batch");
+          const after = url.searchParams.get("after");
+          const limit = Number(requestedBatch);
+          if ((requestedBatch !== null && (!/^\d{1,3}$/.test(requestedBatch) || limit < 1 || limit > 100)) ||
+              (after !== null && (requestedBatch === null || !validId(after)))) {
+            throw new HttpError(400, "Use a batch size from 1 to 100 and a valid export cursor.");
+          }
+          const { body, next } = await exportResponses(db, filters, requestedBatch === null ? undefined : { limit, after: after ?? undefined });
+          const headers = new Headers({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fold-${formId}.csv"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          if (next) {
+            url.searchParams.set("after", next);
+            headers.set("Link", `<${url.pathname}${url.search}>; rel="next"`);
+          }
+          return new Response(body, { headers });
         }
         const paged = url.searchParams.has("page");
         const page = Number(url.searchParams.get("page") ?? 1);
