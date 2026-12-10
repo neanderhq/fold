@@ -84,8 +84,10 @@ test("public submission and alert budgets", async t => {
     await assertTotals(second, 1, 1);
     assert.equal((await submit(invalid, {})).status, 400);
     assert.equal((await submit(invalid, {})).status, 400);
+    assert.equal((await submit(invalid)).status, 201);
+    assert.equal((await submit(invalid)).status, 201);
     assert.equal((await submit(invalid)).status, 429);
-    await assertTotals(invalid, 0, 0);
+    await assertTotals(invalid, 2, 2);
   });
 
   await t.test("forms share an alert budget within their workspace", async () => {
@@ -125,6 +127,7 @@ test("public submission and alert budgets", async t => {
       ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
     `, [key]);
 
+    assert.equal((await post(first, {})).status, 400);
     assert.equal((await post(first, {})).status, 400);
     await assertTotals(first, 0, 0);
     assert.equal((await post(first)).status, 201);
