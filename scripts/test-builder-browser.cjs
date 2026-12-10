@@ -277,6 +277,55 @@ async function answerFields(page, schema, prefix = '') {
       await download.saveAs(csvPath);
       assert.ok(fs.readFileSync(csvPath, 'utf8').includes("'=Synthetic"));
       passed(`${size.name}: search, date filters and spreadsheet-safe CSV download`);
+      if (size.name === 'desktop') {
+        const fixtureForm = await api(owner, '/api/forms', 'POST', {});
+        assert.equal(fixtureForm.status, 201);
+        const fixtureId = fixtureForm.data.id;
+        const fixtureDb = new Client({ connectionString: process.env.DATABASE_URL });
+        await fixtureDb.connect();
+        const blocks = Array.from({length: 12}, (_, index) => ({
+          id: randomUUID(), type: 'long_text', label: `Broad export field ${index}`, required: false,
+        }));
+        const schema = {title: 'Synthetic export', blocks};
+        const selectedAnswers = Object.fromEntries(blocks.map(({id}) => [id, 'Batch export selection ' + 'x'.repeat(8_000)]));
+        const today = new Date().toISOString().slice(0, 10);
+        let expected;
+        try {
+          const { rows } = await fixtureDb.query(`
+            INSERT INTO responses (form_id, schema_snapshot, answers, created_at)
+            SELECT $1, $2::jsonb, $3::jsonb, $4::date + interval '12 hours'
+            FROM generate_series(1,110) RETURNING id
+          `, [fixtureId, JSON.stringify(schema), JSON.stringify(selectedAnswers), today]);
+          expected = rows.map(({id}) => id).sort();
+          await fixtureDb.query(`
+            INSERT INTO responses (form_id, schema_snapshot, answers, created_at)
+            VALUES ($1, $2::jsonb, $3::jsonb, $5::date - interval '12 hours'),
+                   ($1, $2::jsonb, $4::jsonb, $5::date + interval '12 hours')
+          `, [fixtureId, JSON.stringify(schema), JSON.stringify(selectedAnswers),
+            JSON.stringify({[blocks[0].id]:'Outside the selection'}), today]);
+        } finally {
+          await fixtureDb.end();
+        }
+        await owner.goto(`${origin}/forms/${fixtureId}/responses`);
+        await owner.getByLabel('Search responses', {exact: true}).fill('Batch export selection');
+        await owner.getByLabel('From (UTC)', {exact: true}).fill(today);
+        await owner.getByLabel('To (UTC)', {exact: true}).fill(today);
+        await owner.getByRole('button', {name: 'Apply filters', exact: true}).click();
+        await owner.getByText('110 responses of 112 total', {exact: true}).waitFor();
+        const exported = [];
+        for (const part of [1, 2, 3]) {
+          const [file] = await Promise.all([
+            owner.waitForEvent('download'),
+            owner.getByRole('button', {name: part === 1 ? 'Export CSV' : 'Download next CSV', exact: true}).click(),
+          ]);
+          assert.equal(file.suggestedFilename(), `fold-${fixtureId}-part-${part}.csv`);
+          const csvPart = fs.readFileSync(await file.path(), 'utf8');
+          exported.push(...Array.from(csvPart.matchAll(/^"([0-9a-f-]{36})",/gm), match => match[1]));
+        }
+        assert.deepEqual(exported.sort(), expected);
+        await owner.getByRole('button', {name: 'Export CSV', exact: true}).waitFor();
+        passed('desktop: a large filtered response set downloads across CSV parts');
+      }
       for (const [page, foreignId] of [[owner, secondId], [other, formId]]) {
         activePage = page;
         assert.equal((await api(page, `/api/forms/${foreignId}`)).status, 404);

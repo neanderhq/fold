@@ -24,7 +24,7 @@ export async function exportResponses(db: ReturnType<typeof getDb>, filters: SQL
     `);
     if (totals.count > maxRows) throw new HttpError(400, "Narrow the date range to export at most 10,000 responses.");
     const payloadBytes = Number(totals.bytes);
-    if (payloadBytes * 2 > maxBytes) throw new HttpError(400, sizeError);
+    if (payloadBytes * 2 > maxBytes) throw new HttpError(400, sizeError, "EXPORT_SIZE");
 
     const { rows: [history] } = await tx.execute<{ columns: number }>(sql`
       select count(distinct (block->>'id', block->>'label'))::int as columns
@@ -40,7 +40,7 @@ export async function exportResponses(db: ReturnType<typeof getDb>, filters: SQL
     const cells = (totals.count + 1) * (history.columns + 3);
     // Allow for escaping, separators, fixed metadata, the header and the BOM.
     const csvBytes = payloadBytes * 2 + cells * 8 + totals.count * 64 + 64;
-    if (cells > maxCells || csvBytes > maxBytes) throw new HttpError(400, sizeError);
+    if (cells > maxCells || csvBytes > maxBytes) throw new HttpError(400, sizeError, "EXPORT_SIZE");
 
     const sort = batch ? [desc(responses.id)] : [desc(responses.createdAt), desc(responses.id)];
     const records = await tx.select().from(responses).where(scope).orderBy(...sort).limit(limit);
