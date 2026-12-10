@@ -13,7 +13,7 @@ import { consumeRateLimit } from "./recovery-rate-limit";
 
 const mailWindow = 60 * 60_000;
 const retryWindow = 23 * mailWindow;
-const deploymentSubmissionsPerMinute = 600;
+const workspaceSubmissionsPerMinute = 600;
 
 async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
   const [owner] = await db.select({ email: user.email }).from(workspaces)
@@ -28,7 +28,7 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
   const [publicForm] = await database.select({ id: forms.id }).from(forms).where(accepting);
   if (!publicForm) throw new HttpError(404, "This form is not accepting responses.");
   const configured = Number(process.env.FOLD_FORM_SUBMISSIONS_PER_MINUTE);
-  const perForm = Number.isInteger(configured) && configured > 0 && configured <= deploymentSubmissionsPerMinute
+  const perForm = Number.isInteger(configured) && configured > 0 && configured <= workspaceSubmissionsPerMinute
     ? configured : 60;
   const formBudget = await consumeRateLimit(`public-submission:form:${publicForm.id}`, { window: 60, max: perForm });
   if (!formBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
@@ -38,8 +38,8 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
       .where(accepting).for("update");
     if (!form?.published) throw new HttpError(404, "This form is not accepting responses.");
     const answers = parseAnswers(suppliedAnswers, form.published);
-    const deploymentBudget = await consumeRateLimit("public-submission:deployment", { window: 60, max: deploymentSubmissionsPerMinute }, db);
-    if (!deploymentBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
+    const workspaceBudget = await consumeRateLimit(`public-submission:workspace:${form.workspaceId}`, { window: 60, max: workspaceSubmissionsPerMinute }, db);
+    if (!workspaceBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
 
     const [response] = await db.insert(responses).values({ formId, answers, schemaSnapshot: form.published }).returning({ id: responses.id });
     const [settings] = await db.select().from(responseSettings).where(eq(responseSettings.formId, formId));

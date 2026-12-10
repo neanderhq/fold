@@ -46,11 +46,11 @@ test("public submission and alert budgets", async t => {
     return { id, email };
   }
 
-  async function createForm(workspace, alerts = false) {
+  async function createForm(workspace, alerts = false, withSheets = true) {
     const id = randomUUID();
     const alert = alerts ? { enabled: true, address: workspace.email } : {};
     await pool.query("INSERT INTO forms (id, workspace_id, draft, published, is_published) VALUES ($1, $2, $3, $3, true)", [id, workspace.id, schema]);
-    await pool.query("INSERT INTO response_settings (form_id, sheets, alert) VALUES ($1, $2, $3)", [id, sheets, alert]);
+    await pool.query("INSERT INTO response_settings (form_id, sheets, alert) VALUES ($1, $2, $3)", [id, withSheets ? sheets : {}, alert]);
     return id;
   }
 
@@ -105,13 +105,19 @@ test("public submission and alert budgets", async t => {
     await assertTotals(separate, 1, 1, 1);
   });
 
-  await t.test("only valid answers spend the shared deployment budget", async () => {
+  await t.test("the public submission route charges only valid answers to the owning workspace", async () => {
     process.env.FOLD_FORM_SUBMISSIONS_PER_MINUTE = "2";
     const workspace = await createWorkspace();
-    const first = await createForm(workspace);
-    const second = await createForm(workspace);
-    const blocked = await createForm(workspace, true);
-    const key = "fold-rate:" + createHash("sha256").update("public-submission:deployment").digest("hex");
+    const first = await createForm(workspace, false, false);
+    const second = await createForm(workspace, false, false);
+    const blocked = await createForm(workspace, false, false);
+    const unrelated = await createForm(await createWorkspace(), false, false);
+    const { POST } = await import("../app/api/public/forms/[id]/route.ts");
+    const post = (id, answers = { [field.id]: "Fictional feedback" }) => POST(new Request(
+      process.env.FOLD_APP_URL + "/api/public/forms/" + id,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) },
+    ), { params: Promise.resolve({ id }) });
+    const key = "fold-rate:" + createHash("sha256").update(`public-submission:workspace:${workspace.id}`).digest("hex");
     // Leave two slots in the live window of this test's disposable database.
     await pool.query(`
       INSERT INTO verification (id, identifier, value, expires_at)
@@ -119,13 +125,15 @@ test("public submission and alert budgets", async t => {
       ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
     `, [key]);
 
-    assert.equal((await submit(first, {})).status, 400);
+    assert.equal((await post(first, {})).status, 400);
     await assertTotals(first, 0, 0);
-    assert.equal((await submit(first)).status, 201);
-    assert.equal((await submit(second)).status, 201);
-    assert.equal((await submit(blocked)).status, 429);
-    await assertTotals(first, 1, 1);
-    await assertTotals(second, 1, 1);
+    assert.equal((await post(first)).status, 201);
+    assert.equal((await post(second)).status, 201);
+    assert.equal((await post(blocked)).status, 429);
+    assert.equal((await post(unrelated)).status, 201);
+    await assertTotals(first, 1, 0);
+    await assertTotals(second, 1, 0);
     await assertTotals(blocked, 0, 0);
+    await assertTotals(unrelated, 1, 0);
   });
 });
