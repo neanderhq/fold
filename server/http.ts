@@ -3,7 +3,12 @@ import { resolveAuthBaseURL } from "./auth-base-url";
 
 export class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
+  readonly code?: string;
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
 }
 
 export function json(value: unknown, status = 200) {
@@ -13,7 +18,7 @@ export function json(value: unknown, status = 200) {
 export async function endpoint(action: () => Promise<Response>) {
   try { return await action(); }
   catch (cause) {
-    if (cause instanceof HttpError) return json({ error: cause.message }, cause.status);
+    if (cause instanceof HttpError) return json({ error: cause.message, code: cause.code }, cause.status);
     if (cause instanceof InputError) return json({ error: cause.message }, 400);
     console.error("API operation failed", cause instanceof Error ? cause.name : "Unknown error");
     return json({ error: "Unable to complete this request. Please try again." }, 500);

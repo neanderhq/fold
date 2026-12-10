@@ -1,10 +1,10 @@
 import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { isRecord, parseSchema, validId } from "@/lib/form-schema";
-import { responseCsv } from "@/lib/response-csv";
 import { starterDraft } from "@/lib/form-starters";
 import { deliverySettingsApi } from "./delivery-settings";
 import { managedSheetsAccess } from "./google-sheets";
 import { responseSummaries } from "./response-summary";
+import { exportResponses } from "./response-export";
 import { getDb } from "./db";
 import { forms, responses } from "./schema";
 import { ensureWorkspace, requireOwner } from "./owner";
@@ -65,10 +65,20 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
           return json(record);
         }
         if (action === "export") {
-          const records = await db.select().from(responses).where(filters).orderBy(desc(responses.createdAt), desc(responses.id)).limit(10001);
-          if (records.length > 10000) throw new HttpError(400, "Narrow the date range to export at most 10,000 responses.");
-          const csv = responseCsv(records.map((record) => ({ ...record, createdAt: record.createdAt.toISOString() })));
-          return new Response(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fold-${formId}.csv"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+          const requestedBatch = url.searchParams.get("batch");
+          const after = url.searchParams.get("after");
+          const limit = Number(requestedBatch);
+          if ((requestedBatch !== null && (!/^\d{1,3}$/.test(requestedBatch) || limit < 1 || limit > 100)) ||
+              (after !== null && (requestedBatch === null || !validId(after)))) {
+            throw new HttpError(400, "Use a batch size from 1 to 100 and a valid export cursor.");
+          }
+          const { body, next } = await exportResponses(db, filters, requestedBatch === null ? undefined : { limit, after: after ?? undefined });
+          const headers = new Headers({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fold-${formId}.csv"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+          if (next) {
+            url.searchParams.set("after", next);
+            headers.set("Link", `<${url.pathname}${url.search}>; rel="next"`);
+          }
+          return new Response(body, { headers });
         }
         const paged = url.searchParams.has("page");
         const page = Number(url.searchParams.get("page") ?? 1);

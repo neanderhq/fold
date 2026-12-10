@@ -15,6 +15,7 @@ import { ResponseSummary } from "./response-summary";
 import { ResponseRow } from "./response-row";
 
 type ResponsePage = { records: SavedResponse[]; total: number; page: number; pageSize: number };
+type CsvExport = { filters: string; path: string; part: number };
 
 export function Responses({ id, initialResponseId }: { id: string; initialResponseId?: string }) {
   const [result, setResult] = useState<ResponsePage>({ records: [], total: 0, page: 1, pageSize: 20 });
@@ -27,6 +28,8 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   const [query, setQuery] = useState("page=1");
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [view, setView] = useState("responses");
+  const [exporting, setExporting] = useState(false);
+  const [csvExport, setCsvExport] = useState<CsvExport | null>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const selectionRequest = useRef(0);
   const openedInitial = useRef(false);
@@ -48,8 +51,8 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
     }
   }, [loading, initialResponseId]);
 
-  function filter(page: number) { setQuery(new URLSearchParams({ page: String(page), q: search, from, to }).toString()); }
-  function clearFilters() { setSearch(""); setFrom(""); setTo(""); setQuery("page=1"); }
+  function filter(page: number) { setCsvExport(null); setQuery(new URLSearchParams({ page: String(page), q: search, from, to }).toString()); }
+  function clearFilters() { setCsvExport(null); setSearch(""); setFrom(""); setTo(""); setQuery("page=1"); }
   async function open(responseId: string) {
     const request = ++selectionRequest.current;
     setError("");
@@ -59,15 +62,44 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
     }
     catch (cause) { if (request === selectionRequest.current) setError(cause instanceof Error ? cause.message : "Could not load response."); }
   }
+  const activeFilters = new URLSearchParams(query);
+  activeFilters.delete("page");
+  const filters = activeFilters.toString();
+  const continuation = csvExport?.filters === filters ? csvExport : null;
   async function exportCsv() {
+    const exportPath = `/api/forms/${id}/export`;
+    const params = new URLSearchParams(continuation ? new URL(continuation.path, location.origin).search : filters);
+    const part = continuation?.part ?? 1;
+    let batch = Number(params.get("batch"));
+    setExporting(true);
+    setError("");
     try {
-      const response = await fetch(`/api/forms/${id}/export?${query}`);
-      if (!response.ok) { const data = await response.json(); throw new Error(data.error); }
+      let response = await fetch(`${exportPath}?${params}`);
+      while (!response.ok) {
+        const failure = await response.json();
+        if (failure.code !== "EXPORT_SIZE" || batch === 1) throw new Error(failure.error);
+        batch = batch ? Math.max(1, Math.floor(batch / 2)) : 100;
+        params.set("batch", String(batch));
+        response = await fetch(`${exportPath}?${params}`);
+      }
+      const next = response.headers.get("link")?.match(/^<([^>]+)>; rel="next"$/)?.[1];
+      if (next && (!next.startsWith(exportPath + "?") || next === `${exportPath}?${params}`)) {
+        throw new Error("Could not continue the CSV export.");
+      }
       const url = URL.createObjectURL(await response.blob());
-      const anchor = document.createElement("a"); anchor.href = url; anchor.download = `fold-${id}.csv`; anchor.click(); URL.revokeObjectURL(url);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Export failed."); }
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = batch ? `fold-${id}-part-${part}.csv` : `fold-${id}.csv`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+      setCsvExport(next ? { filters, path: next, part: part + 1 } : null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Export failed.");
+    } finally {
+      setExporting(false);
+    }
   }
-  return <OwnerShell navigation={<FormNav id={id} active="responses" />}><Link href="/" className="touch-target mb-6 inline-block text-sm hover:underline">← All forms</Link><div className="mb-8 flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div><div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href={`/forms/${id}/integrations`}>Integrations</Link></Button><Button variant="outline" onClick={exportCsv}>Export CSV</Button></div></div>
+  return <OwnerShell navigation={<FormNav id={id} active="responses" />}><Link href="/" className="touch-target mb-6 inline-block text-sm hover:underline">← All forms</Link><div className="mb-8 flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div><div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href={`/forms/${id}/integrations`}>Integrations</Link></Button><Button variant="outline" onClick={exportCsv} disabled={exporting}>{exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}</Button></div></div>
     <form className="mb-8 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); filter(1); }}><div className="space-y-2"><Label htmlFor="search">Search responses</Label><Input id="search" value={search} maxLength={200} onChange={(event) => setSearch(event.target.value)} placeholder="Answers or historical labels" /></div><div className="space-y-2"><Label htmlFor="from">From (UTC)</Label><Input id="from" type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></div><div className="space-y-2"><Label htmlFor="to">To (UTC)</Label><Input id="to" type="date" value={to} onChange={(event) => setTo(event.target.value)} /></div><Button>Apply filters</Button></form>
     {error && <div className="mb-6"><ErrorNotice message={error} /></div>}
     <Tabs value={view} onValueChange={setView}><TabsList aria-label="Response views" className="mb-6"><TabsTrigger value="responses" className="text-foreground/80">Responses</TabsTrigger><TabsTrigger value="summary" className="text-foreground/80">Summary</TabsTrigger></TabsList><TabsContent value="summary">{view === "summary" && <ResponseSummary id={id} query={query} />}</TabsContent><TabsContent value="responses">
