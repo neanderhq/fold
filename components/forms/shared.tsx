@@ -35,7 +35,7 @@ export function OwnerShell({ children, navigation, toolbar, wide = false, confir
       {navigation || <Link href="/" className="fold-workspace-link">My forms</Link>}
       {toolbar ? <div className="fold-toolbar">{toolbar}</div> : <Button className="ml-auto" variant="ghost" onClick={logout} disabled={busy}><LogOut />{busy ? "Signing out…" : "Log out"}</Button>}
     </div></header>
-    <main className={wide ? "fold-builder" : "mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-12"}>{error && <div className="mb-6"><ErrorNotice message={error} /></div>}{children}</main>
+    <main className={wide ? "fold-builder" : "mx-auto max-w-6xl px-4 py-6 sm:p-6"}>{error && <div className="mb-6"><ErrorNotice message={error} /></div>}{children}</main>
   </div>;
 }
 
