@@ -36,9 +36,9 @@ async function main() {
     const page = await owner.newPage();
     ownerStart = Date.now();
     await page.goto("/");
-    await page.getByRole("heading", { name: "Log in to Fold" }).waitFor();
+    await page.getByRole("heading", { name: "Welcome back" }).waitFor();
     await capture(page, "00-entry");
-    await page.getByRole("button", { name: "New to Fold? Create an account." }).press("Enter");
+    await page.getByRole("button", { name: "Create an account" }).press("Enter");
     await page.getByLabel("Your name").fill("Avery Lane");
     await page.getByLabel("Email", { exact: true }).fill("avery@harbor-workshop.example");
     await page.getByLabel("Password", { exact: true }).fill("Fictional Fold password!");
