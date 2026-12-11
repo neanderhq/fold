@@ -57,22 +57,24 @@ export function PasswordRecovery({ reset = false, enabled }: { reset?: boolean; 
   }
   const title = done ? (reset ? "Password updated." : "Check your inbox.") : invalid && ready && enabled ? "Let’s get you a new link." : reset ? "Choose a new password." : "Forgot your password?";
   return <AuthShell titleId="recovery-title">
-    <h1 id="recovery-title" className="text-2xl font-semibold tracking-tight">{title}</h1>
-    {!enabled ? <div className="fold-recovery-card mt-7"><p role="status">Password recovery is currently unavailable. Please try again later.</p></div>
-      : !ready ? <div className="fold-recovery-card mt-7"><p role="status">Checking your link…</p></div>
-      : done ? <div className="fold-recovery-card mt-7 space-y-5">
+    <h1 id="recovery-title" className="fold-auth-title">{title}</h1>
+    {!enabled ? <div className="fold-recovery-card"><p role="status">Password recovery is currently unavailable. Please try again later.</p></div>
+      : !ready ? <div className="fold-recovery-card"><p role="status">Checking your link…</p></div>
+      : done ? <div className="fold-recovery-card">
         <p role="status">{reset ? "Your password has changed and all previous sessions have been signed out. Log in with your new password." : "If an account exists for that email, a reset link will be sent. Check your inbox and spam folder. The link expires and works once."}</p>
-        {reset && <Button asChild size="lg" className="w-full"><Link href="/">Log in with your new password<ArrowRight aria-hidden="true" /></Link></Button>}
+        {reset && <Button asChild size="lg" className="fold-auth-submit"><Link href="/">Log in with your new password<ArrowRight aria-hidden="true" /></Link></Button>}
       </div>
-      : invalid ? <div className="fold-recovery-card mt-7 space-y-5"><ErrorNotice message="This reset link is invalid, expired or already used. Request a new link to continue." /><Button asChild size="lg" className="w-full"><Link href="/forgot-password">Request a new link<ArrowRight aria-hidden="true" /></Link></Button></div>
-      : <><p id="recovery-description" className="fold-recovery-intro">{reset ? "Use 10–128 characters. You’ll sign in again on every device." : "Enter your email and we’ll help you get back to your workspace."}</p>
-        <form onSubmit={submit} className="fold-recovery-card space-y-6" aria-describedby="recovery-description" aria-busy={busy}>
-          {reset ? <><div className="space-y-2"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128} aria-describedby="recovery-description" /></div><div className="space-y-2"><Label htmlFor="confirmation">Confirm new password</Label><Input id="confirmation" name="confirmation" type="password" autoComplete="new-password" required minLength={10} maxLength={128} /></div></>
-            : <div className="space-y-2"><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" /></div>}
+      : invalid ? <div className="fold-recovery-card"><ErrorNotice message="This reset link is invalid, expired or already used. Request a new link to continue." /><Button asChild size="lg" className="fold-auth-submit"><Link href="/forgot-password">Request a new link<ArrowRight aria-hidden="true" /></Link></Button></div>
+      : <><p id="recovery-description" className="fold-auth-description">{reset ? "Use 10–128 characters. You’ll sign in again on every device." : "Enter your email and we’ll help you get back to your workspace."}</p>
+        <form onSubmit={submit} className="fold-auth-form" aria-describedby="recovery-description" aria-busy={busy}>
+          {reset ? <><div className="fold-auth-field"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128} aria-describedby="recovery-description" /></div><div className="fold-auth-field"><Label htmlFor="confirmation">Confirm new password</Label><Input id="confirmation" name="confirmation" type="password" autoComplete="new-password" required minLength={10} maxLength={128} /></div></>
+            : <div className="fold-auth-field"><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" autoComplete="email" required maxLength={254} placeholder="you@example.com" /></div>}
           {error && <ErrorNotice message={error} />}
-          <Button className="w-full" size="lg" disabled={busy}>{busy ? "Please wait…" : reset ? "Reset password" : "Send reset link"}<ArrowRight aria-hidden="true" /></Button>
+          <Button className="fold-auth-submit" size="lg" disabled={busy}>{busy ? "Please wait…" : reset ? "Reset password" : "Send reset link"}<ArrowRight aria-hidden="true" /></Button>
           {!reset && <p className="fold-recovery-note">Your reset link expires and works once.</p>}
         </form></>}
-    <Button asChild variant="link" className="fold-auth-link mt-6 self-start px-0"><Link href="/">Back to log in</Link></Button>
+    <div className="fold-auth-secondary">
+      <Button asChild variant="secondary"><Link href="/">Back to log in</Link></Button>
+    </div>
   </AuthShell>;
 }

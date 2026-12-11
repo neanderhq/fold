@@ -37,16 +37,21 @@ function SignIn() {
     finally { setBusy(false); }
   }
   return <AuthShell titleId="auth-title">
-    <h1 id="auth-title" className="text-2xl font-semibold tracking-tight">{register ? "Create your Fold account" : "Log in to Fold"}</h1>
-    <form onSubmit={submit} className="fold-auth-form space-y-6" aria-busy={busy}>
-      {register && <div className="space-y-2"><Label htmlFor="name">Your name</Label><Input id="name" name="name" autoComplete="name" required maxLength={100} /></div>}
-      <div className="space-y-2"><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>
-      <div className="space-y-2"><Label htmlFor="password">Password</Label><Input id="password" name="password" type="password" autoComplete={register ? "new-password" : "current-password"} required minLength={10} maxLength={128} />{register && <p className="text-xs text-muted-foreground">Use at least 10 characters.</p>}</div>
-      {!register && <Button asChild variant="link" className="fold-auth-link px-0"><Link href="/forgot-password">Forgot password?</Link></Button>}
+    <h1 id="auth-title" className="fold-auth-title">{register ? "Create your Fold account" : "Welcome back"}</h1>
+    <p className="fold-auth-description">{register ? "Set up a private workspace for your forms." : "Log in to your private Fold workspace."}</p>
+    <form onSubmit={submit} className="fold-auth-form" aria-busy={busy}>
+      {register && <div className="fold-auth-field"><Label htmlFor="name">Your name</Label><Input id="name" name="name" autoComplete="name" required maxLength={100} /></div>}
+      <div className="fold-auth-field"><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>
+      <div className="fold-auth-field">
+        <div className="fold-auth-label-row"><Label htmlFor="password">Password</Label>{!register && <Link href="/forgot-password" className="fold-auth-forgot">Forgot password?</Link>}</div>
+        <Input id="password" name="password" type="password" autoComplete={register ? "new-password" : "current-password"} required minLength={10} maxLength={128} />{register && <p className="text-xs text-muted-foreground">Use at least 10 characters.</p>}
+      </div>
       {error && <ErrorNotice message={error} />}
-      <Button className="w-full" size="lg" disabled={busy}>{busy ? "Please wait…" : register ? "Create your workspace" : "Log in"}</Button>
+      <Button className="fold-auth-submit" size="lg" disabled={busy}>{busy ? "Please wait…" : register ? "Create your workspace" : "Log in"}</Button>
     </form>
-    <Button variant="link" className="fold-auth-link mt-6 self-start px-0" onClick={() => { setRegister(!register); setError(""); }}>{register ? "Already have an account? Log in" : "New to Fold? Create an account."}</Button>
+    <div className="fold-auth-secondary">
+      <Button variant="secondary" onClick={() => { setRegister(!register); setError(""); }}>{register ? "Log in to an existing account" : "Create an account"}</Button>
+    </div>
   </AuthShell>;
 }
 

@@ -39,9 +39,9 @@ async function api(page, pathname, method = 'GET', body) {
 async function authenticate(page, owner, signup) {
   activePage = page;
   await page.goto(origin);
-  await page.getByRole('heading', { name: 'Log in to Fold' }).waitFor();
+  await page.getByRole('heading', { name: 'Welcome back' }).waitFor();
   if (signup) {
-    await page.getByRole('button', { name: 'New to Fold? Create an account.', exact: true }).click();
+    await page.getByRole('button', { name: 'Create an account', exact: true }).click();
     await page.getByLabel('Your name', { exact: true }).fill(`Synthetic owner ${owner.label}`);
   }
   await page.getByLabel('Email', { exact: true }).fill(owner.email);
@@ -399,7 +399,7 @@ async function answerFields(page, schema, prefix = '') {
         await page.goto(origin);
         await page.getByRole('heading', { name: 'My forms', exact: true }).waitFor();
         await page.getByRole('button', { name: 'Log out', exact: true }).click();
-        await page.getByRole('heading', { name: 'Log in to Fold', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor();
       }
       for (const context of contexts) await context.close();
     }
