@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { after } from "next/server.js";
 import { authenticate, getSession, signOut } from "@/server/auth";
 import { HttpError, endpoint, json, readJson, requireOrigin } from "@/server/http";
@@ -6,6 +7,33 @@ import { recoveryRateStorage } from "@/server/recovery-rate-limit";
 import { isRecord } from "@/lib/form-schema";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const authRate = { window: 60, max: 10 };
+
+function signInCaller(headers: Headers) {
+  // Cloud Run appends the address of its peer. Direct requests have no trusted forwarding header.
+  if (!process.env.K_SERVICE) return null;
+  const address = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  if (!address || address.includes("%")) return null;
+  const version = isIP(address);
+  if (version === 6) return new URL(`http://[${address}]`).hostname;
+  return version === 4 ? address : null;
+}
+
+async function admitSignIn(headers: Headers, email: string) {
+  const caller = signInCaller(headers);
+  const attempts = caller ? await recoveryRateStorage.consume(`auth:sign-in:caller:${caller}:${email}`, authRate) : null;
+  if (attempts && !attempts.allowed) throw new HttpError(429, "Too many requests. Try again later.");
+
+  const account = await recoveryRateStorage.consume(`auth:sign-in/email:${email}`, authRate);
+  if (account.allowed) return;
+
+  // A fresh caller may use one of the account's reserved attempts.
+  if (attempts?.count === 1) {
+    const reserve = await recoveryRateStorage.consume(`auth:sign-in:reserve:${email}`, { ...authRate, max: 5 });
+    if (reserve.allowed) return;
+  }
+  throw new HttpError(429, "Too many requests. Try again later.");
+}
 
 export function GET(request: Request) {
   return endpoint(async () => {
@@ -50,8 +78,11 @@ export function POST(request: Request) {
     if (typeof password !== "string" || password.length < 10 || password.length > 128) throw new HttpError(400, "Use 10–128 characters for your password.");
     const name = action === "sign-up/email" && typeof body.name === "string" ? body.name.trim() : null;
     if (action === "sign-up/email" && (!name || name.length > 100)) throw new HttpError(400, "Your name is required (maximum 100 characters).");
-    const rate = await recoveryRateStorage.consume(`auth:${action}:${email}`, { window: 60, max: 10 });
-    if (!rate.allowed) throw new HttpError(429, "Too many requests. Try again later.");
+    if (action === "sign-in/email") await admitSignIn(request.headers, email);
+    else {
+      const rate = await recoveryRateStorage.consume(`auth:${action}:${email}`, authRate);
+      if (!rate.allowed) throw new HttpError(429, "Too many requests. Try again later.");
+    }
     return authenticate(email, password, name);
   });
 }

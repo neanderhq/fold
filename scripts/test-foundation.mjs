@@ -18,6 +18,8 @@ assert.ok(["127.0.0.1", "localhost"].includes(new URL(origin).hostname), "Use a 
 let dispatch;
 let appDb;
 if (inProcess) {
+  // Exercise the managed ingress contract when constructing requests directly.
+  process.env.K_SERVICE = "fold-foundation-fixture";
   const root = new URL("../", import.meta.url).href;
   registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -70,8 +72,8 @@ let assertions = 0;
 const testAddressPrefix = randomUUID().slice(0, 4);
 let requestSequence = 0;
 
-async function request(path, { method = "GET", cookie, body, expected = 200, requestOrigin = origin, rawBody } = {}) {
-  const headers = new Headers({ "x-forwarded-for": `2001:db8:${testAddressPrefix}:${(++requestSequence).toString(16)}::1` });
+async function request(path, { method = "GET", cookie, body, expected = 200, requestOrigin = origin, rawBody, caller } = {}) {
+  const headers = new Headers({ "x-forwarded-for": caller ?? `2001:db8:${testAddressPrefix}:${(++requestSequence).toString(16)}::1` });
   if (cookie) headers.set("cookie", cookie);
   if (method !== "GET" && requestOrigin !== null) headers.set("origin", requestOrigin);
   if (body !== undefined || rawBody !== undefined) headers.set("content-type", "application/json");
@@ -229,7 +231,12 @@ try {
   await request(publicPath, { method: "POST", cookie: first.cookie, body: { answers: {} }, expected: 404 });
   assert.deepEqual((await request(detailPath, { cookie: first.cookie })).data, originalResponse);
 
-  await request("/api/auth/sign-in/email", { method: "POST", body: { email: emails[0], password: "wrong-password" }, expected: 401 });
+  const firstCaller = `2001:db8:${testAddressPrefix}:ffff::1`;
+  const wrongLogin = { method: "POST", body: { email: emails[0], password: "wrong-password" }, caller: firstCaller };
+  for (let attempt = 0; attempt < (inProcess ? 10 : 1); attempt++) {
+    await request("/api/auth/sign-in/email", { ...wrongLogin, expected: 401 });
+  }
+  if (inProcess) await request("/api/auth/sign-in/email", { ...wrongLogin, expected: 429 });
   await request("/api/auth/sign-in/email", { method: "POST", body: { email: emails[0], password }, requestOrigin: "https://attacker.invalid", expected: 403 });
   await request("/api/auth/sign-out", { method: "POST", cookie: first.cookie, body: {}, requestOrigin: "https://attacker.invalid", expected: 403 });
   await request("/api/me", { cookie: first.cookie });
@@ -237,6 +244,7 @@ try {
   await request(formPath, { cookie: first.cookie, expected: 401 });
   const login = await request("/api/auth/sign-in/email", { method: "POST", body: { email: emails[0], password } });
   const newCookie = sessionCookie(login.response);
+  if (inProcess) await request("/api/auth/sign-in/email", { ...wrongLogin, expected: 429 });
   assert.deepEqual((await request(formPath, { cookie: newCookie })).data.draft, edited, "Forms must survive logout and login.");
   assert.deepEqual((await request(detailPath, { cookie: newCookie })).data, originalResponse, "Responses must survive logout and login.");
   await db.query('UPDATE "session" SET expires_at=NOW()-INTERVAL \'1 minute\' WHERE user_id=$1', [second.id]);
