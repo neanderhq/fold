@@ -161,12 +161,13 @@ try {
   await request(publicPath, { expected: 404 });
   await request(formPath, { method: "PATCH", cookie: first.cookie, body: schema });
   await request(`${formPath}/publish`, { method: "POST", cookie: first.cookie, body: {} });
-  assert.deepEqual((await request(publicPath)).data, schema);
+  const { revision, ...published } = (await request(publicPath)).data;
+  assert.deepEqual(published, schema);
   for (const answers of [null, [], {}, { [questionId]: " " }, { [questionId]: 3 }, { [questionId]: null }, { [questionId]: "x".repeat(2001) }, { [randomUUID()]: "unknown" }, { [questionId]: "fine", extra: "unknown" }]) {
-    await request(publicPath, { method: "POST", body: { answers }, expected: 400 });
+    await request(publicPath, { method: "POST", body: { revision, answers }, expected: 400 });
   }
   await request(publicPath, { method: "POST", body: { answers: { [questionId]: "Fine" }, schemaSnapshot: schema }, expected: 400 });
-  await request(publicPath, { method: "POST", body: { answers: { [questionId]: "  Keep it simple.  " } }, expected: 201 });
+  await request(publicPath, { method: "POST", body: { revision, answers: { [questionId]: "  Keep it simple.  " } }, expected: 201 });
   const initialList = (await request(`${formPath}/responses`, { cookie: first.cookie })).data;
   assert.equal(initialList.length, 1);
   const responseId = initialList[0].id;
@@ -178,7 +179,9 @@ try {
   assert.deepEqual(stored.rows[0].schema_snapshot, schema);
   assert.deepEqual(stored.rows[0].answers, originalResponse.answers);
   await request(`/api/forms/${second.form.id}/publish`, { method: "POST", cookie: second.cookie, body: {} });
-  await request(`/api/public/forms/${second.form.id}`, { method: "POST", body: { answers: { [second.form.draft.question.id]: "Second owner's answer" } }, expected: 201 });
+  const secondPublicPath = `/api/public/forms/${second.form.id}`;
+  const { revision: secondRevision } = (await request(secondPublicPath)).data;
+  await request(secondPublicPath, { method: "POST", body: { revision: secondRevision, answers: { [second.form.draft.question.id]: "Second owner's answer" } }, expected: 201 });
   const secondResponses = (await request(`/api/forms/${second.form.id}/responses`, { cookie: second.cookie })).data;
   assert.equal(secondResponses.length, 1);
   first.responseId = responseId;
@@ -211,12 +214,13 @@ try {
 
   const edited = { title: "Updated feedback", question: { ...schema.question, label: "Anything else?", required: false } };
   await request(formPath, { method: "PATCH", cookie: first.cookie, body: edited });
-  assert.deepEqual((await request(publicPath)).data, schema, "Saving a draft must not change the live schema.");
-  await request(publicPath, { method: "POST", body: { answers: {} }, expected: 400 });
+  assert.deepEqual((await request(publicPath)).data, { ...schema, revision }, "Saving a draft must not change the live schema.");
+  await request(publicPath, { method: "POST", body: { revision, answers: {} }, expected: 400 });
   await request(`${formPath}/publish`, { method: "POST", cookie: first.cookie, body: {} });
-  assert.deepEqual((await request(publicPath)).data, edited);
-  await request(publicPath, { method: "POST", body: { answers: {} }, expected: 201 });
-  await request(publicPath, { method: "POST", body: { answers: { [questionId]: "x".repeat(2000) } }, expected: 201 });
+  const { revision: currentRevision, ...current } = (await request(publicPath)).data;
+  assert.deepEqual(current, edited);
+  await request(publicPath, { method: "POST", body: { revision: currentRevision, answers: {} }, expected: 201 });
+  await request(publicPath, { method: "POST", body: { revision: currentRevision, answers: { [questionId]: "x".repeat(2000) } }, expected: 201 });
   assert.deepEqual((await request(detailPath, { cookie: first.cookie })).data, originalResponse, "Republishing must preserve response snapshots.");
   assert.equal((await request(`${formPath}/responses`, { cookie: first.cookie })).data.length, 3);
   await request(`${formPath}/unpublish`, { method: "POST", cookie: first.cookie, body: {} });

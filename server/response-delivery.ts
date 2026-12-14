@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { parseAnswers } from "../lib/form-schema";
+import { parseAnswers, type FormSchema } from "../lib/form-schema";
 import type { DeliveryKind, DeliveryStatus } from "../lib/response-delivery";
 import { getDb, type FoldTransaction } from "./db";
 import { forms, mailJobs, responseDeliveries, responses, responseSettings, user, workspaces } from "./schema";
@@ -21,7 +21,12 @@ async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
   return owner?.email ?? "";
 }
 
-export async function recordPublicResponse(formId: string, suppliedAnswers: unknown, sheetsAccess: SheetsAccess | null) {
+export function publishedSchemaRevision(schema: FormSchema) {
+  // Both callers hash the published JSONB value read from the database.
+  return createHash("sha256").update(JSON.stringify(schema)).digest("hex");
+}
+
+export async function recordPublicResponse(formId: string, suppliedAnswers: unknown, revision: unknown, sheetsAccess: SheetsAccess | null) {
   const database = getDb();
   const accepting = and(eq(forms.id, formId), eq(forms.isPublished, true), eq(forms.archived, false));
   const configured = Number(process.env.FOLD_FORM_SUBMISSIONS_PER_MINUTE);
@@ -32,6 +37,9 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
     const [form] = await db.select().from(forms)
       .where(accepting).for("update");
     if (!form?.published) throw new HttpError(404, "This form is not accepting responses.");
+    if (revision !== publishedSchemaRevision(form.published)) {
+      throw new HttpError(409, "This form has changed. Refresh the page before submitting.", "refresh_required");
+    }
     const answers = parseAnswers(suppliedAnswers, form.published);
     const formBudget = await consumeRateLimit(`public-submission:form:${form.id}`, { window: 60, max: perForm }, db);
     if (!formBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");

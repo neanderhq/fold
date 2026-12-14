@@ -119,7 +119,8 @@ async function main() {
       [nameBlock.id]: 'Jamie West', [emailBlock.id]: 'jamie@example.invalid',
       [workshopBlock.id]: 'Design basics', [consentBlock.id]: true,
     });
-    assert.equal((await visitor.request.post(publicPath, { data: { answers: { [nameBlock.id]: 'Incomplete' } } })).status(), 400);
+    const { revision } = await json(await visitor.request.get(publicPath));
+    assert.equal((await visitor.request.post(publicPath, { data: { revision, answers: { [nameBlock.id]: 'Incomplete' } } })).status(), 400);
     assert.equal((await json(await owner.request.get(`${formPath}/responses?page=1`))).total, 1);
     assert.equal((await visitor.request.get(`${formPath}/responses?page=1`)).status(), 401);
     console.log('MULTI_PAGE_BROWSER_PASSED: private drafts, preview, phone and keyboard navigation, validation, one stored response and owner isolation');

@@ -22,6 +22,7 @@ test("public submission and alert budgets", async t => {
   const { endpoint, json } = await import("../server/http.ts");
   const { getDb } = await import("../server/db.ts");
   const { recordPublicResponse } = await import("../server/response-delivery.ts");
+  const { GET, POST } = await import("../app/api/public/forms/[id]/route.ts");
   const pool = getDb().$client;
   const field = { id: randomUUID(), label: "Feedback", type: "short_text", required: true };
   const schema = { title: "Feedback", blocks: [field] };
@@ -54,8 +55,15 @@ test("public submission and alert budgets", async t => {
     return id;
   }
 
+  const publicUrl = id => process.env.FOLD_APP_URL + "/api/public/forms/" + id;
+  const context = id => ({ params: Promise.resolve({ id }) });
+  async function revisionFor(id) {
+    const response = await GET(new Request(publicUrl(id)), context(id));
+    assert.equal(response.status, 200);
+    return (await response.json()).revision;
+  }
   const submit = (id, answers = { [field.id]: "Fictional feedback" }) => endpoint(async () => {
-    await recordPublicResponse(id, answers, access);
+    await recordPublicResponse(id, answers, await revisionFor(id), access);
     return json({ success: true }, 201);
   });
 
@@ -114,11 +122,10 @@ test("public submission and alert budgets", async t => {
     const second = await createForm(workspace, false, false);
     const blocked = await createForm(workspace, false, false);
     const unrelated = await createForm(await createWorkspace(), false, false);
-    const { POST } = await import("../app/api/public/forms/[id]/route.ts");
-    const post = (id, answers = { [field.id]: "Fictional feedback" }) => POST(new Request(
-      process.env.FOLD_APP_URL + "/api/public/forms/" + id,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) },
-    ), { params: Promise.resolve({ id }) });
+    const post = async (id, answers = { [field.id]: "Fictional feedback" }) => POST(new Request(
+      publicUrl(id),
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers, revision: await revisionFor(id) }) },
+    ), context(id));
     const key = "fold-rate:" + createHash("sha256").update(`public-submission:workspace:${workspace.id}`).digest("hex");
     // Leave two slots in the live window of this test's disposable database.
     await pool.query(`

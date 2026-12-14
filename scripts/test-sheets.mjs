@@ -106,16 +106,20 @@ try {
   const settingsPath = [id, "integrations"], get = opts => request(settingsPath, opts);
   const act = (action, data = {}, opts = {}) => get({ ...opts, body: { action, ...data } });
   const setup = (file, opts) => act("sheets-connect", { spreadsheet: file, fieldIds: [field.id] }, opts);
+  let revision;
   const publish = async next => {
     await request([id], { method: "PATCH", body: next });
     await request([id, "publish"], { body: {} });
+    const response = await fetch(origin + "/api/public/forms/" + id);
+    assert.equal(response.status, 200);
+    ({ revision } = await response.json());
   };
   await get({ as: other, status: 404 });
   await get({ as: null, status: 401 });
   await act("sheets-start", {}, { as: other, status: 404 });
   await act("sheets-start", {}, { status: 409 });
   await publish(schema);
-  const historical = await recordPublicResponse(id, answer, fixture);
+  const historical = await recordPublicResponse(id, answer, revision, fixture);
   assert.deepEqual(historical.kinds, []);
   await act("sheets-start", {}, { access: null, status: 409 });
   await get({ access: null }).then(view => {
@@ -146,8 +150,8 @@ try {
   assert.deepEqual(header, ["Response ID", "Submitted (UTC)", "Selected answer"]);
   assert.equal(storedRows.length, 0); // No historical backfill.
 
-  await assert.rejects(recordPublicResponse(id, {}, fixture));
-  const saved = await recordPublicResponse(id, answer, fixture);
+  await assert.rejects(recordPublicResponse(id, {}, revision, fixture));
+  const saved = await recordPublicResponse(id, answer, revision, fixture);
   assert.deepEqual(saved.kinds, ["sheets"]);
   assert.equal(await dispatchDelivery(id, saved.responseId, "sheets", fixture), "delivered");
   const record = await request([id, "responses", saved.responseId]);
@@ -156,7 +160,7 @@ try {
   await act("retry", { kind: "sheets", responseId: saved.responseId }, { status: 409 });
 
   mode = "lost-write";
-  const lost = await recordPublicResponse(id, answer, fixture);
+  const lost = await recordPublicResponse(id, answer, revision, fixture);
   assert.equal(await dispatchDelivery(id, lost.responseId, "sheets", fixture), "failed");
   assert.equal(storedRows.length, 2);
   mode = "normal";
@@ -170,7 +174,7 @@ try {
   assert.equal(storedRows.filter(row => row[0] === lost.responseId).length, 1);
 
   mode = "forbidden";
-  const denied = await recordPublicResponse(id, answer, fixture);
+  const denied = await recordPublicResponse(id, answer, revision, fixture);
   assert.equal(await dispatchDelivery(id, denied.responseId, "sheets", fixture), "failed");
   assert.deepEqual((await request([id, "responses", denied.responseId])).answers, answer);
   mode = "normal";
@@ -178,17 +182,17 @@ try {
   assert.equal((await act("retry", { kind: "sheets", responseId: denied.responseId })).status, "delivered");
 
   await publish({ ...schema, blocks: [{ ...field, label: "Renamed answer" }, privateField] });
-  const renamed = await recordPublicResponse(id, answer, fixture);
+  const renamed = await recordPublicResponse(id, answer, revision, fixture);
   assert.equal(await dispatchDelivery(id, renamed.responseId, "sheets", fixture), "delivered");
   assert.equal((await get()).sheets.connection.fields[0].label, "Selected answer");
   await publish({ ...schema, blocks: [privateField] });
-  const removed = await recordPublicResponse(id, { [privateField.id]: answer[privateField.id] }, fixture);
+  const removed = await recordPublicResponse(id, { [privateField.id]: answer[privateField.id] }, revision, fixture);
   const beforePaused = providerRequests;
   assert.equal(await dispatchDelivery(id, removed.responseId, "sheets", fixture), "failed");
   assert.equal(providerRequests, beforePaused);
   assert.match((await get()).sheets.mappingIssue, /removed or changed type/);
 
-  const unconfigured = await recordPublicResponse(id, { [privateField.id]: answer[privateField.id] }, null);
+  const unconfigured = await recordPublicResponse(id, { [privateField.id]: answer[privateField.id] }, revision, null);
   assert.deepEqual(unconfigured.kinds, []);
   assert.equal(await dispatchDelivery(id, removed.responseId, "sheets", null), null);
   await act("retry", { kind: "sheets", responseId: removed.responseId }, { access: null, status: 409 });

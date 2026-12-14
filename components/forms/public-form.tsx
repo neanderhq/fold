@@ -6,20 +6,22 @@ import { parseAnswers, type Answers, type FormSchema } from "@/lib/form-schema";
 import { ErrorNotice, Loading } from "./shared";
 import { FormBody, FormConfirmation } from "./form-body";
 
+type PublishedForm = FormSchema & { revision: string };
+
 export function PublicForm({ id }: { id: string }) {
-  const [schema, setSchema] = useState<FormSchema | null>(null);
+  const [schema, setSchema] = useState<PublishedForm | null>(null);
   const [answers, setAnswers] = useState<Answers>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const submitting = useRef(false);
-  useEffect(() => { api<FormSchema>(`/api/public/forms/${id}`).then(setSchema).catch((cause) => setError(cause.message)).finally(() => setLoading(false)); }, [id]);
+  useEffect(() => { api<PublishedForm>(`/api/public/forms/${id}`).then(setSchema).catch((cause) => setError(cause.message)).finally(() => setLoading(false)); }, [id]);
   async function submit() {
     if (!schema || submitting.current) return;
     submitting.current = true;
     setBusy(true); setError("");
-    try { await api(`/api/public/forms/${id}`, "POST", { answers: parseAnswers(answers, schema) }); setSuccess(true); }
+    try { await api(`/api/public/forms/${id}`, "POST", { answers: parseAnswers(answers, schema), revision: schema.revision }); setSuccess(true); }
     catch (cause) { submitting.current = false; setError(cause instanceof Error ? cause.message : "Could not submit. Please try again."); }
     finally { setBusy(false); }
   }

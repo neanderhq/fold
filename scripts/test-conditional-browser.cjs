@@ -44,7 +44,8 @@ async function main() {
     const schema = { title: "Workshop dietary needs", blocks: [controller, followUp] };
     await json(await owner.request.patch(path, { data: schema }));
     await json(await owner.request.post(`${path}/publish`, { data: {} }));
-    await json(await reader.request.post(publicPath, { data: { answers: { [controller.id]: "No", [followUp.id]: "Earlier instructions" } } }), 201);
+    const { revision } = await json(await reader.request.get(publicPath));
+    await json(await reader.request.post(publicPath, { data: { revision, answers: { [controller.id]: "No", [followUp.id]: "Earlier instructions" } } }), 201);
     const editor = await owner.newPage();
     editor.setDefaultTimeout(12000);
     await editor.goto(`/forms/${id}`);
@@ -102,7 +103,8 @@ async function main() {
     assert.deepEqual(before.find(row => row.answers[followUp.id] === "Gluten free").schemaSnapshot.blocks[1].followUp, saved.blocks[1].followUp);
     assert.ok(before.some(row => row.answers[controller.id] === "No" && !(followUp.id in row.answers)));
     assert.equal(before.find(row => row.answers[followUp.id] === "Earlier instructions").schemaSnapshot.blocks[1].followUp, undefined);
-    assert.equal((await reader.request.post(publicPath, { data: { answers: { [controller.id]: "No", [followUp.id]: "Hidden" } } })).status(), 400);
+    const { revision: currentRevision } = await json(await reader.request.get(publicPath));
+    assert.equal((await reader.request.post(publicPath, { data: { revision: currentRevision, answers: { [controller.id]: "No", [followUp.id]: "Hidden" } } })).status(), 400);
     assert.equal((await json(await owner.request.get(`${path}/responses`))).length, 3);
 
     await editor.getByRole("button", { name: "Settings for block 2", exact: true }).click();
