@@ -62,6 +62,11 @@ try {
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    const { checkDashboard } = await import('/clone-browser.mjs');
+    await checkDashboard(origin.origin, cookie, title);
+  }
+
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });
   const deadline = Date.now() + 150_000;
