@@ -120,6 +120,48 @@ try {
   const cellRejection = await request(`/api/forms/${cellsForm.id}/export`, { cookie: first, expected: 400 });
   assert.match(JSON.stringify(cellRejection.data), /export is too large/);
   assert.match((await request(`/api/forms/${cellsForm.id}/export?q=Column%20family%200%20only`, { cookie: first })).data, /Column family 0 only/);
+
+  const summaryForm = (await request("/api/forms", { method: "POST", cookie: first, body: {}, expected: 201 })).data;
+  const summaryPath = `/api/forms/${summaryForm.id}/summary`;
+  const options = Array.from({ length: 49 }, (_, index) => `Choice ${index + 1}`);
+  const question = { id: randomUUID(), type: "multi_choice", label: "Current choices", required: false, options };
+  const snapshot = { title: "Fictional choice survey", blocks: [question] };
+  const combinationCount = 512;
+  const combinations = Array.from({ length: combinationCount }, (_, index) => ({
+    [question.id]: index === 0 ? [] : options.filter((_, bit) => bit >= 9 || (index & (1 << bit)) !== 0),
+  }));
+  await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers, created_at)
+    SELECT $1, $2::jsonb, answers, '2026-02-01T12:00:00Z'
+    FROM jsonb_array_elements($3::jsonb) AS samples(answers)`,
+  [summaryForm.id, JSON.stringify(snapshot), JSON.stringify(combinations)]);
+
+  // Each of the 100 definitions contributes one total and 49 option groups.
+  // The request fits the 5,000-group budget even with distinct answer combinations.
+  const history = Array.from({ length: 99 }, (_, index) => ({
+    title: snapshot.title, question: { ...question, label: `Earlier choices ${index + 1}` },
+  }));
+  await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers, created_at)
+    SELECT $1, snapshot, $3::jsonb, '2026-01-01T12:00:00Z'
+    FROM jsonb_array_elements($2::jsonb) AS versions(snapshot)`,
+  [summaryForm.id, JSON.stringify(history), JSON.stringify({ [question.id]: options })]);
+  const { data: summaries } = await request(summaryPath, { cookie: first });
+  assert.equal(summaries.length, 100);
+  const current = summaries.find(({ label }) => label === question.label);
+  assert.equal(current.responses, combinationCount);
+  assert.equal(current.answered, combinationCount - 1);
+  assert.deepEqual(current.options, options.map((label, index) => ({
+    label, count: index < 9 ? combinationCount / 2 : combinationCount - 1,
+  })));
+  assert.deepEqual(summaries.find(({ label }) => label === history[0].question.label).options,
+    options.map(label => ({ label, count: 1 })));
+
+  await db.query("INSERT INTO responses (form_id, schema_snapshot, answers, created_at) VALUES ($1, $2, '{}', '2026-01-01T12:00:00Z')",
+    [summaryForm.id, { ...snapshot, blocks: [{ ...question, label: "Earliest choices" }] }]);
+  const summaryRejection = await request(summaryPath, { cookie: first, expected: 400 });
+  assert.equal(summaryRejection.data.code, "SUMMARY_SIZE");
+  assert.match(summaryRejection.data.error, /Narrow the date range or search filter/);
+  assert.deepEqual((await request(`${summaryPath}?from=2026-02-01`, { cookie: first })).data, [current]);
+
   const copy = (await request(`${path}/duplicate`, { method: "POST", cookie: first, body: {}, expected: 201 })).data;
   assert.notEqual(copy.id, form.id); assert.equal(copy.isPublished, false); assert.equal((await request(`/api/forms/${copy.id}/responses?page=1`, { cookie: first })).data.total, 0); checks += 3;
   const bulkSchema = { title: "Synthetic export-limit fixture", question: { id: randomUUID(), type: "short_text", label: "Fictional", required: false } };
