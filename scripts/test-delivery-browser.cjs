@@ -94,12 +94,24 @@ async function main() {
       } }));
     }
     const form = await json(await owner.request.post("/api/forms", { headers, data: {} }), 201);
-    await json(await owner.request.post(`/api/forms/${form.id}/publish`, { headers, data: {} }));
     const formPath = `/api/forms/${form.id}`, publicPath = `/api/public/forms/${form.id}`, settingsPath = formPath + "/integrations";
     const question = form.draft.question.id;
+    const consent = { id: randomUUID(), type: "consent", label: "I agree to receive workshop updates.", required: true };
+    const publish = async consentBlock => {
+      await json(await owner.request.patch(formPath, { headers, data: {
+        title: form.draft.title, blocks: [form.draft.question, consentBlock],
+      } }));
+      await json(await owner.request.post(formPath + "/publish", { headers, data: {} }));
+    };
+    await publish(consent);
+    const original = await json(await visitor.request.get(publicPath));
+    assert.deepEqual(original.blocks[1], consent);
     const settings = () => owner.request.get(settingsPath).then(jsonResponse => json(jsonResponse));
     const perform = (data, context = owner) => context.request.post(settingsPath, { headers, data });
-    const submit = (value = "Fictional private answer") => visitor.request.post(publicPath, { data: { answers: { [question]: value } } });
+    let revision = original.revision;
+    const submit = (value = "Fictional private answer") => visitor.request.post(publicPath, {
+      data: { answers: { [question]: value, [consent.id]: true }, revision },
+    });
     async function submitAndFind(value = "Fictional private answer") {
       await json(await submit(value), 201);
       const results = await json(await owner.request.get(formPath + "/responses"));
@@ -149,9 +161,20 @@ async function main() {
     await page.reload();
     await status.getByText("Alerts on").waitFor();
 
+    const updatedConsent = { ...consent, label: "I agree to receive monthly workshop updates." };
+    await publish(updatedConsent);
+    assert.equal((await json(await submit(), 409)).code, "refresh_required");
+    assert.deepEqual(await json(await owner.request.get(formPath + "/responses")), []);
+    assert.deepEqual((await settings()).recent, []);
+    const current = await json(await visitor.request.get(publicPath));
+    assert.deepEqual(current.blocks[1], updatedConsent);
+    assert.notEqual(current.revision, original.revision);
+    revision = current.revision;
     assert.equal((await submit("")).status(), 400);
     assert.equal((await events(ownerEmail, "New Fold response")).length, 0);
     const accepted = await submitAndFind();
+    assert.equal(accepted.answers[consent.id], true);
+    assert.deepEqual(accepted.schemaSnapshot.blocks[1], current.blocks[1]);
     await waitFor(accepted.id, "queued");
     const check = async id => json(await perform({ action: "retry", responseId: id, kind: "alert" }));
     await check(accepted.id);

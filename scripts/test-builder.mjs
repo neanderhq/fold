@@ -37,18 +37,19 @@ try {
   const validAnswers = Object.fromEntries(blocks.slice(0, 10).map((block) => [block.id, ({ short_text: '=SUM(1,2)\n"Quoted", text', long_text: "Long fictional answer", email: "synthetic@example.invalid", number: 2.5, date: "2024-02-29", single_choice: "One", multi_choice: ["One", "Two"], dropdown: "Two", rating: 5, consent: true })[block.type]]));
   await request(path, { method: "PATCH", cookie: first, body: draft });
   await request(`${path}/publish`, { method: "POST", cookie: first, body: {} });
-  assert.deepEqual((await request(publicPath)).data, draft); checks++;
+  const { revision, ...published } = (await request(publicPath)).data;
+  assert.deepEqual(published, draft); checks++;
   for (const [type, value] of [["short_text", 2], ["long_text", "x".repeat(10001)], ["email", "not-email"], ["number", "NaN"], ["date", "2026-02-29"], ["single_choice", "Unknown"], ["multi_choice", ["One", "One"]], ["dropdown", "Unknown"], ["rating", 2.5], ["consent", false]]) {
     const block = blocks.find((item) => item.type === type);
-    await request(publicPath, { method: "POST", body: { answers: { ...validAnswers, [block.id]: value } }, expected: 400 });
+    await request(publicPath, { method: "POST", body: { revision, answers: { ...validAnswers, [block.id]: value } }, expected: 400 });
     const missing = { ...validAnswers }; delete missing[block.id];
-    await request(publicPath, { method: "POST", body: { answers: missing }, expected: 400 });
+    await request(publicPath, { method: "POST", body: { revision, answers: missing }, expected: 400 });
   }
   for (const invalid of [{ ...draft, blocks: [] }, { ...draft, blocks: [blocks[0], blocks[0]] }, { ...draft, logoUrl: "javascript:alert(1)" }, { ...draft, blocks: [{ ...blocks[5], options: ["Duplicate", "Duplicate"] }] }, { ...draft, blocks: [{ ...blocks[3], min: 5, max: 1 }] }]) await request(path, { method: "PATCH", body: invalid, cookie: first, expected: 400 });
-  for (const block of blocks.slice(0, 10)) await request(publicPath, { method: "POST", body: { answers: { ...validAnswers, [block.id]: null } }, expected: 400 });
-  await request(publicPath, { method: "POST", body: { answers: { ...validAnswers, [blocks[10].id]: "Injected content answer" } }, expected: 400 });
-  await request(publicPath, { method: "POST", body: { answers: validAnswers, schemaSnapshot: draft }, expected: 400 });
-  await request(publicPath, { method: "POST", body: { answers: validAnswers }, expected: 201 });
+  for (const block of blocks.slice(0, 10)) await request(publicPath, { method: "POST", body: { revision, answers: { ...validAnswers, [block.id]: null } }, expected: 400 });
+  await request(publicPath, { method: "POST", body: { revision, answers: { ...validAnswers, [blocks[10].id]: "Injected content answer" } }, expected: 400 });
+  await request(publicPath, { method: "POST", body: { revision, answers: validAnswers, schemaSnapshot: draft }, expected: 400 });
+  await request(publicPath, { method: "POST", body: { revision, answers: validAnswers }, expected: 201 });
   const initial = (await request(`${path}/responses?page=1`, { cookie: first })).data;
   const original = initial.records[0];
   assert.equal(initial.total, 1); assert.deepEqual(original.schemaSnapshot, draft); assert.deepEqual(original.answers, validAnswers); checks += 3;
@@ -64,11 +65,12 @@ try {
   await request(`/api/forms/${secondForm.id}/responses/${original.id}`, { cookie: second, expected: 404 });
   const updated = { ...draft, title: "New title", blocks: [{ ...blocks[9], label: "Updated consent" }, ...blocks.slice(2, 9).reverse().map((block) => ({ ...block, label: `Updated ${block.type}` })), { id: randomUUID(), type: "short_text", label: "New optional question", required: false }] };
   await request(path, { method: "PATCH", cookie: first, body: updated });
-  assert.deepEqual((await request(publicPath)).data, draft); checks++;
+  assert.deepEqual((await request(publicPath)).data, { ...draft, revision }); checks++;
   await request(`${path}/publish`, { method: "POST", cookie: first, body: {} });
+  const { revision: currentRevision } = (await request(publicPath)).data;
   const currentAnswers = { ...validAnswers }; delete currentAnswers[blocks[0].id]; delete currentAnswers[blocks[1].id];
-  await request(publicPath, { method: "POST", body: { answers: validAnswers }, expected: 400 });
-  for (let index = 0; index < 23; index++) await request(publicPath, { method: "POST", body: { answers: currentAnswers }, expected: 201 });
+  await request(publicPath, { method: "POST", body: { revision: currentRevision, answers: validAnswers }, expected: 400 });
+  for (let index = 0; index < 23; index++) await request(publicPath, { method: "POST", body: { revision: currentRevision, answers: currentAnswers }, expected: 201 });
   const pageOne = (await request(`${path}/responses?page=1`, { cookie: first })).data;
   const pageTwo = (await request(`${path}/responses?page=2`, { cookie: first })).data;
   assert.equal(pageOne.total, 24); assert.equal(pageOne.records.length, 20); assert.equal(pageTwo.records.length, 4); assert.equal(new Set([...pageOne.records, ...pageTwo.records].map((record) => record.id)).size, 24); checks += 4;
@@ -134,7 +136,7 @@ try {
   await request(publicPath, { expected: 404 });
   assert.deepEqual((await request(`${path}/responses/${original.id}`, { cookie: first })).data, original); checks++;
   await request(`${path}/publish`, { method: "POST", cookie: first, body: {} });
-  const race = await Promise.all([request(publicPath, { method: "POST", body: { answers: currentAnswers }, expected: [201, 404] }), request(`${path}/archive`, { method: "POST", cookie: first, body: {} })]);
+  const race = await Promise.all([request(publicPath, { method: "POST", body: { revision: currentRevision, answers: currentAnswers }, expected: [201, 404] }), request(`${path}/archive`, { method: "POST", cookie: first, body: {} })]);
   const expectedTotal = 24 + (race[0].response.status === 201 ? 1 : 0);
   assert.equal(race.length, 2); checks++;
   for (let index = 0; index < 3; index++) await request(publicPath, { method: "POST", body: { answers: currentAnswers }, expected: 404 });
@@ -144,7 +146,7 @@ try {
   await request(`${path}/publish`, { method: "POST", cookie: first, body: {}, expected: 400 });
   await request(path, { method: "PATCH", cookie: first, body: updated });
   await request(`${path}/publish`, { method: "POST", cookie: first, body: {} });
-  const unpublishRace = await Promise.all([request(publicPath, { method: "POST", body: { answers: currentAnswers }, expected: [201, 404] }), request(`${path}/unpublish`, { method: "POST", cookie: first, body: {} })]);
+  const unpublishRace = await Promise.all([request(publicPath, { method: "POST", body: { revision: currentRevision, answers: currentAnswers }, expected: [201, 404] }), request(`${path}/unpublish`, { method: "POST", cookie: first, body: {} })]);
   const finalTotal = expectedTotal + (unpublishRace[0].response.status === 201 ? 1 : 0);
   await request(publicPath, { method: "POST", body: { answers: currentAnswers }, expected: 404 });
   const listed = (await request("/api/forms", { cookie: first })).data;

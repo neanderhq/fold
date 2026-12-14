@@ -153,7 +153,9 @@ async function answerFields(page, schema, prefix = '') {
       await other.getByRole('heading', { name: 'Your name', exact: true }).waitFor();
       passed(`${size.name}: second owner's one-question form collects and displays its own anonymous response`);
       const secondQuestionId = (secondForm.draft.blocks || [secondForm.draft.question])[0].id;
-      for (let index = 0; index < 20; index++) assert.equal((await api(anonymous, `/api/public/forms/${secondId}`, 'POST', { answers: { [secondQuestionId]: `Synthetic pagination ${index}` } })).status, 201);
+      const secondPublicPath = `/api/public/forms/${secondId}`;
+      const { revision } = (await api(anonymous, secondPublicPath)).data;
+      for (let index = 0; index < 20; index++) assert.equal((await api(anonymous, secondPublicPath, 'POST', { revision, answers: { [secondQuestionId]: `Synthetic pagination ${index}` } })).status, 201);
       activePage = other;
       await other.reload();
       await other.getByText('21 responses', { exact: true }).waitFor();

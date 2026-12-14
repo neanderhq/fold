@@ -29,7 +29,9 @@ try {
     ] };
     form = await request(`/api/forms/${form.id}`, "PATCH", draft);
     form = await request(`/api/forms/${form.id}/publish`, "POST", {});
-    await request(`/api/public/forms/${form.id}`, "POST", { answers: { [marker]: "Synthetic example: clear instructions", [draft.blocks[1].id]: 5, [draft.blocks[2].id]: ["Speed"], [draft.blocks[3].id]: "Fictional feedback only — no real customer data." } });
+    const publicPath = `/api/public/forms/${form.id}`;
+    const { revision } = await request(publicPath);
+    await request(publicPath, "POST", { revision, answers: { [marker]: "Synthetic example: clear instructions", [draft.blocks[1].id]: 5, [draft.blocks[2].id]: ["Speed"], [draft.blocks[3].id]: "Fictional feedback only — no real customer data." } });
   } else {
     console.log("Sample already exists; existing edits, publication state and responses preserved.");
   }
