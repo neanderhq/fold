@@ -106,8 +106,22 @@ try {
   const longQuestion = { id: randomUUID(), type: "long_text", label: "Fixture message", required: false };
   const byteSchema = { title: "Byte budget fixture", blocks: [longQuestion] };
   await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers)
-    SELECT $1, $2::jsonb, jsonb_build_object($3::text, CASE WHEN n=1 THEN 'Kept byte fixture' ELSE repeat('x', 5000) END)
-    FROM generate_series(1,2000) n`, [bytesForm.id, JSON.stringify(byteSchema), longQuestion.id]);
+    SELECT $1, $2::jsonb, jsonb_build_object($3::text, CASE WHEN n=1 THEN 'Kept byte fixture' ELSE repeat('界', 7000) END)
+    FROM generate_series(1,900) n`, [bytesForm.id, JSON.stringify(byteSchema), longQuestion.id]);
+  const responsesPath = `/api/forms/${bytesForm.id}/responses`;
+  const listRejection = await request(responsesPath, { cookie: first, expected: 400 });
+  assert.equal(listRejection.data.code, "RESPONSE_LIST_SIZE");
+  assert.match(listRejection.data.error, /Narrow the date range or search filter/);
+  const { total, records } = (await request(`${responsesPath}?page=1`, { cookie: first })).data;
+  assert.equal(total, 900);
+  assert.equal(records.length, 20);
+  const narrowed = (await request(`${responsesPath}?q=Kept%20byte%20fixture`, { cookie: first })).data;
+  assert.equal(narrowed.length, 1);
+  assert.deepEqual(narrowed[0].answers, { [longQuestion.id]: "Kept byte fixture" });
+  const detailPath = `${responsesPath}/${narrowed[0].id}`;
+  assert.deepEqual((await request(detailPath, { cookie: first })).data, narrowed[0]);
+  await request(responsesPath, { cookie: second, expected: 404 });
+  await request(detailPath, { cookie: second, expected: 404 });
   const byteRejection = await request(`/api/forms/${bytesForm.id}/export`, { cookie: first, expected: 400 });
   assert.match(JSON.stringify(byteRejection.data), /export is too large/);
   assert.match((await request(`/api/forms/${bytesForm.id}/export?q=Kept%20byte%20fixture`, { cookie: first })).data, /Kept byte fixture/);
