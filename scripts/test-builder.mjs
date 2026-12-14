@@ -162,6 +162,48 @@ try {
   assert.match(summaryRejection.data.error, /Narrow the date range or search filter/);
   assert.deepEqual((await request(`${summaryPath}?from=2026-02-01`, { cookie: first })).data, [current]);
 
+  const volumeForm = (await request("/api/forms", { method: "POST", cookie: first, body: {}, expected: 201 })).data;
+  const volumePath = `/api/forms/${volumeForm.id}/summary`;
+  const repeatedOptions = ["Yes", "No"];
+  const repeatedBlocks = Array.from({ length: 10 }, (_, index) => ({
+    ...question, id: randomUUID(), label: `Repeated question ${index + 1}`, options: repeatedOptions,
+  }));
+  const repeatedAnswers = Object.fromEntries(repeatedBlocks.map(block => [block.id, ["Yes"]]));
+  // 10,010 question answers produce only 20 groups. The date filter keeps exactly 10,000 answers.
+  await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers, created_at)
+    SELECT $1, $2::jsonb, $3::jsonb,
+      CASE WHEN n = 1 THEN '2026-01-01T12:00:00Z'::timestamptz ELSE '2026-02-01T12:00:00Z'::timestamptz END
+    FROM generate_series(1,1001) AS samples(n)`,
+  [volumeForm.id, JSON.stringify({ title: snapshot.title, blocks: repeatedBlocks }), JSON.stringify(repeatedAnswers)]);
+  assert.equal((await request(volumePath, { cookie: first, expected: 400 })).data.code, "SUMMARY_SIZE");
+  const { data: filteredVolume } = await request(`${volumePath}?from=2026-02-01`, { cookie: first });
+  assert.deepEqual(filteredVolume.map(({ label, responses, answered, options }) => ({ label, responses, answered, options })),
+    repeatedBlocks.map(({ label }) => ({
+      label, responses: 1000, answered: 1000, options: [{ label: "Yes", count: 1000 }, { label: "No", count: 0 }],
+    })));
+
+  // Unanswered versions each consume one group. Exercise the option and byte budgets independently.
+  const longOptions = options.map(label => `${label} ${"界".repeat(190)}`);
+  for (const [versionCount, historicalOptions] of [[205, options], [40, longOptions]]) {
+    const historicalForm = (await request("/api/forms", { method: "POST", cookie: first, body: {}, expected: 201 })).data;
+    const historicalPath = `/api/forms/${historicalForm.id}/summary`;
+    const versions = Array.from({ length: versionCount }, (_, index) => ({
+      title: snapshot.title, blocks: [{ ...question, label: `Unanswered choices ${index + 1}`, options: historicalOptions }],
+    }));
+    await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers, created_at)
+      SELECT $1, snapshot, '{}'::jsonb,
+        CASE WHEN n = 1 THEN '2026-02-01T12:00:00Z'::timestamptz ELSE '2026-01-01T12:00:00Z'::timestamptz END
+      FROM jsonb_array_elements($2::jsonb) WITH ORDINALITY AS versions(snapshot, n)`,
+    [historicalForm.id, JSON.stringify(versions)]);
+    assert.equal((await request(historicalPath, { cookie: first, expected: 400 })).data.code, "SUMMARY_SIZE");
+    const { data: filteredHistory } = await request(`${historicalPath}?from=2026-02-01`, { cookie: first });
+    assert.equal(filteredHistory.length, 1);
+    assert.equal(filteredHistory[0].label, versions[0].blocks[0].label);
+    assert.equal(filteredHistory[0].responses, 1);
+    assert.equal(filteredHistory[0].answered, 0);
+    assert.deepEqual(filteredHistory[0].options, historicalOptions.map(label => ({ label, count: 0 })));
+  }
+
   const copy = (await request(`${path}/duplicate`, { method: "POST", cookie: first, body: {}, expected: 201 })).data;
   assert.notEqual(copy.id, form.id); assert.equal(copy.isPublished, false); assert.equal((await request(`/api/forms/${copy.id}/responses?page=1`, { cookie: first })).data.total, 0); checks += 3;
   const bulkSchema = { title: "Synthetic export-limit fixture", question: { id: randomUUID(), type: "short_text", label: "Fictional", required: false } };
