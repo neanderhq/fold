@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { spawnSync } from "node:child_process";
@@ -70,8 +70,9 @@ let assertions = 0;
 const testAddressPrefix = randomUUID().slice(0, 4);
 let requestSequence = 0;
 
-async function request(path, { method = "GET", cookie, body, expected = 200, requestOrigin = origin, rawBody } = {}) {
+async function request(path, { method = "GET", cookie, body, expected = 200, requestOrigin = origin, rawBody, caller } = {}) {
   const headers = new Headers({ "x-forwarded-for": `2001:db8:${testAddressPrefix}:${(++requestSequence).toString(16)}::1` });
+  if (caller) headers.set("x-fold-caller-ip", caller);
   if (cookie) headers.set("cookie", cookie);
   if (method !== "GET" && requestOrigin !== null) headers.set("origin", requestOrigin);
   if (body !== undefined || rawBody !== undefined) headers.set("content-type", "application/json");
@@ -79,7 +80,7 @@ async function request(path, { method = "GET", cookie, body, expected = 200, req
     method, headers, body: rawBody ?? (body === undefined ? undefined : JSON.stringify(body)),
   }));
   const text = await response.text();
-  assert.equal(response.status, expected, `${method} ${path}: ${text}`);
+  if (expected !== null) assert.equal(response.status, expected, `${method} ${path}: ${text}`);
   assertions++;
   return { response, data: text ? JSON.parse(text) : null };
 }
@@ -93,7 +94,90 @@ function sessionCookie(response) {
   return session.split(";")[0];
 }
 
+async function verifySignInAdmission(owner) {
+  const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  assert.match(emulator ?? "", /^(127\.0\.0\.1|localhost):\d+$/, "Sign-in admission requires the loopback Auth emulator.");
+  const email = emails[1];
+  const accountKey = `auth:sign-in/email:${email}`;
+  const ownerCaller = "192.0.2.1";
+  const limitedCaller = "192.0.2.2";
+  const callerKey = (caller) => JSON.stringify([email, caller]);
+  const rateId = (key) => "fold-rate:" + createHash("sha256").update(key).digest("hex");
+  const fixtureIds = [rateId(accountKey)];
+  const priorTrust = process.env.FOLD_TRUST_INGRESS_CALLER_IP;
+  const fetchIdentity = globalThis.fetch;
+  let providerCalls = 0;
+
+  function signIn(caller, expected, candidate = password) {
+    if (caller) {
+      for (const bucket of ["caller", "reserve"]) fixtureIds.push(rateId(`auth:sign-in:${bucket}:${callerKey(caller)}`));
+    }
+    return request("/api/auth/sign-in/email", { method: "POST", body: { email, password: candidate }, caller, expected });
+  }
+
+  async function seedCount(key, count) {
+    const id = rateId(key);
+    fixtureIds.push(id);
+    await db.query(`INSERT INTO verification (id, identifier, value, expires_at)
+      VALUES ($1, $1, $2, timezone('UTC', CURRENT_TIMESTAMP) + INTERVAL '60 seconds')
+      ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at`, [id, String(count)]);
+  }
+
+  async function verifyConcurrentAdmission(callers) {
+    const before = providerCalls;
+    const results = await Promise.all(callers.map(caller => signIn(caller, null)));
+    assert.deepEqual(results.map(({ response }) => response.status).sort(), [200, 429]);
+    assert.equal(providerCalls, before + 1, "Only the admitted request may check credentials.");
+    const admitted = results.find(({ response }) => response.ok);
+    const me = await request("/api/me", { cookie: sessionCookie(admitted.response) });
+    assert.equal(me.data.user.id, owner.id, "The reserved admission must yield a usable owner session.");
+  }
+
+  process.env.FOLD_TRUST_INGRESS_CALLER_IP = "1";
+  globalThis.fetch = (url, ...args) => {
+    if (typeof url === "string") {
+      const target = new URL(url);
+      if (target.host === emulator && target.pathname.endsWith("/accounts:signInWithPassword")) providerCalls++;
+    }
+    return fetchIdentity(url, ...args);
+  };
+  try {
+    await signIn(ownerCaller, 401, "fixture-incorrect-password");
+    assert.equal(providerCalls, 1, "The owner's earlier ordinary attempt must reach the provider.");
+    await seedCount(accountKey, 10);
+    await seedCount(`auth:sign-in:caller:${callerKey(limitedCaller)}`, 10);
+    await signIn(limitedCaller, 429);
+    await signIn(null, 429);
+    await signIn("192.0.2.1, 192.0.2.6", 429);
+    delete process.env.FOLD_TRUST_INGRESS_CALLER_IP;
+    await signIn(ownerCaller, 429);
+    process.env.FOLD_TRUST_INGRESS_CALLER_IP = "1";
+    assert.equal(providerCalls, 1, "Throttled and untrusted requests must stop before credential verification.");
+    await verifyConcurrentAdmission([ownerCaller, "::ffff:192.0.2.1"]);
+    await signIn(limitedCaller, 429);
+    assert.equal(providerCalls, 2, "The capped caller must stay throttled while reserve capacity remains.");
+
+    // Two independent callers compete for the final account-wide admission.
+    await db.query("UPDATE verification SET value = '14' WHERE id = $1", [rateId(accountKey)]);
+    await verifyConcurrentAdmission(["192.0.2.3", "192.0.2.4"]);
+    await signIn(null, 429);
+    await signIn("192.0.2.5", 429);
+    assert.equal(providerCalls, 3, "An exhausted account must block even an independent caller before credential verification.");
+  } finally {
+    globalThis.fetch = fetchIdentity;
+    if (priorTrust === undefined) delete process.env.FOLD_TRUST_INGRESS_CALLER_IP;
+    else process.env.FOLD_TRUST_INGRESS_CALLER_IP = priorTrust;
+    await db.query("DELETE FROM verification WHERE id = ANY($1::text[])", [fixtureIds]);
+  }
+}
+
+let fixtures;
 try {
+  if (inProcess && process.argv.includes("--start-fixtures")) {
+    const { startNativeFixtures } = await import("./test-native-services.mjs");
+    fixtures = await startNativeFixtures();
+    Object.assign(process.env, fixtures.environment);
+  }
   for (const path of ["/api/me", "/api/workspace", "/api/forms"]) await request(path, { expected: 401 });
   await request("/api/auth/sign-up/email", { method: "POST", body: { name: "Owner", email: emails[0], password }, requestOrigin: "https://attacker.invalid", expected: 403 });
   for (const invalid of [
@@ -239,6 +323,7 @@ try {
   const newCookie = sessionCookie(login.response);
   assert.deepEqual((await request(formPath, { cookie: newCookie })).data.draft, edited, "Forms must survive logout and login.");
   assert.deepEqual((await request(detailPath, { cookie: newCookie })).data, originalResponse, "Responses must survive logout and login.");
+  if (inProcess) await verifySignInAdmission(second);
   await db.query('UPDATE "session" SET expires_at=NOW()-INTERVAL \'1 minute\' WHERE user_id=$1', [second.id]);
   await request("/api/me", { cookie: second.cookie, expected: 401 });
   console.log(`Foundation: ${assertions} request assertions passed (${inProcess ? "in-process Request/Response handlers + real PostgreSQL; no listening server" : "live HTTP + real PostgreSQL"}).`);
@@ -246,4 +331,5 @@ try {
   await db.query('DELETE FROM "user" WHERE email = ANY($1::text[])', [emails]);
   await db.end();
   if (appDb) await appDb().$client.end();
+  if (fixtures) await fixtures.close();
 }
