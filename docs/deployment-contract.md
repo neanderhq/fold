@@ -8,6 +8,13 @@ The version 2 recipe declares `managed_services.web: [auth, email]`. Neander pro
 
 Each environment requirement includes an explicit provider: `Neon` for provisioned `DATABASE_URL`, `Neander` with `binding: public_origin` for a provisioned application origin, and `null` for user or generated values. Generated secrets use `generator: opaque-random`. Keep runtime variables server-side; do not embed secrets in frontend bundles or Docker build arguments. Preserve the literal-secret entrypoint; never source/eval its input.
 
+Fold can use a verified ingress caller address for sign-in admission. Set
+`FOLD_TRUST_INGRESS_CALLER_IP=1` only when every reachable ingress path strips
+any incoming `X-Fold-Caller-IP` and replaces it with a single, stable external
+client IP, or when paths without that protection are disabled. Verify that
+independent clients reach Fold with distinct addresses. Without that setting
+or a valid caller address, sign-in uses the ordinary account-wide limit.
+
 ## Database ownership and connectivity
 
 Application database code consumes the injected PostgreSQL `DATABASE_URL` and honors its TLS settings. The Publish declaration selects the managed Neon provider. Do not infer the deployment environment from `NODE_ENV`, a hostname suffix, or whether the database uses a loopback address: local Docker validation and managed production have different endpoints. Do not replace provider-issued TLS settings with `sslmode=disable` or disable certificate verification.
