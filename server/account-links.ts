@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { Compute, ExternalAccountClient, IdTokenClient, Impersonated } from "google-auth-library";
 import { resolveAuthBaseURL } from "./auth-base-url";
 
@@ -76,9 +77,18 @@ function workloadAuthorization(audience: string) {
 }
 
 export async function requestResetCode(email: string) {
-  const url = accountLinkEndpoint();
-  if (!url) throw unavailable();
   try {
+    const previewHelper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+    if (previewHelper) {
+      const { requestPreviewAccountLink } = createRequire(previewHelper)(previewHelper) as {
+        requestPreviewAccountLink(purpose: "verify" | "reset", email: string): Promise<string | null>;
+      };
+      const code = await requestPreviewAccountLink("reset", email);
+      if (code === null || resetCodePattern.test(code)) return code;
+      throw unavailable();
+    }
+    const url = accountLinkEndpoint();
+    if (!url) throw unavailable();
     const authorization = await workloadAuthorization(url.href);
     const response = await fetch(url, {
       method: "POST", headers: { authorization, "content-type": "application/json" },
