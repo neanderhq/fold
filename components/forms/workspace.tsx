@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileText, Plus } from "lucide-react";
@@ -65,9 +66,18 @@ function Dashboard() {
   const [renaming, setRenaming] = useState<SavedForm | null>(null);
   const [title, setTitle] = useState("");
   const [starting, setStarting] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [attempt, retry] = useState(0);
   useEffect(() => {
-    api<SavedForm[]>("/api/forms").then(setForms).catch((cause) => setError(cause.message)).finally(() => setLoading(false));
-  }, []);
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    api<SavedForm[]>("/api/forms")
+      .then(data => { if (active) setForms(data); })
+      .catch(cause => { if (active) setLoadError(cause.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [attempt]);
   async function create(starter?: string) {
     setBusy(true);
     setError("");
@@ -88,18 +98,27 @@ function Dashboard() {
   return <OwnerShell>
     <NewFormDialog open={starting} onOpenChange={open => { setStarting(open); setError(""); }} busy={busy} error={error} onCreate={starter => void create(starter)} />
     <div className="mb-6 flex flex-wrap items-start justify-between gap-4"><div><p className="mb-2 text-sm text-muted-foreground">Your private workspace</p><h1 className="text-2xl font-semibold tracking-tight">My forms</h1><p className="mt-2 text-muted-foreground">Thoughtful questions. Answers that stay with you.</p></div><Button onClick={() => setStarting(true)} disabled={busy}><Plus />New form</Button></div>
-    <div className="mb-6 flex gap-2" aria-label="Form status filter"><Button variant={archived ? "outline" : "secondary"} onClick={() => setArchived(false)}>Active forms</Button><Button variant={archived ? "secondary" : "outline"} onClick={() => setArchived(true)}>Archived forms</Button></div>
-    {error && <div className="mb-6"><ErrorNotice message={error} /></div>}
-    {loading ? <Loading /> : visible.length === 0 ? <Card className="border-dashed shadow-none"><CardContent className="flex flex-col items-center px-6 py-16 text-center"><FileText className="mb-5 size-8 text-muted-foreground" /><h2 className="text-base font-semibold tracking-normal">{archived ? "No archived forms" : "Your first form starts here"}</h2><p className="mb-6 mt-2 max-w-sm text-muted-foreground">{archived ? "Archived forms keep their responses and can be restored." : "Build a form, share your link, and keep every answer in one place."}</p>{!archived && <Button onClick={() => setStarting(true)} disabled={busy}>Create a form<ArrowRight /></Button>}</CardContent></Card> : <div className="grid gap-4 sm:grid-cols-2">{visible.map((form) => <Card key={form.id} className="min-w-0 shadow-none">
+    <Tabs value={archived ? "archived" : "active"} onValueChange={v => setArchived(v === "archived")}>
+      <TabsList aria-label="Form status filter" className="mb-3 h-9 p-0.5">
+        <TabsTrigger value="active">Active forms</TabsTrigger>
+        <TabsTrigger value="archived">Archived forms</TabsTrigger>
+      </TabsList>
+      <TabsContent value={archived ? "archived" : "active"}>
+    {error && !renaming && !starting && <div className="mb-6"><ErrorNotice message={error} /></div>}
+    {loading ? <Loading /> : loadError ? <div className="space-y-3">
+      <ErrorNotice message={loadError} />
+      <Button variant="outline" onClick={() => retry(value => value + 1)}>Retry</Button>
+    </div> : visible.length === 0 ? <Card className="border-dashed shadow-none"><CardContent className="flex flex-col items-center px-6 py-16 text-center"><FileText className="mb-5 size-8 text-muted-foreground" /><h2 className="text-base font-semibold tracking-normal">{archived ? "No archived forms" : "Your first form starts here"}</h2><p className="mb-6 mt-2 max-w-sm text-muted-foreground">{archived ? "Archived forms keep their responses and can be restored." : "Build a form, share your link, and keep every answer in one place."}</p>{!archived && <Button onClick={() => setStarting(true)} disabled={busy}>Create a form<ArrowRight /></Button>}</CardContent></Card> : <div className="grid gap-4 sm:grid-cols-2">{visible.map((form) => <Card key={form.id} className="min-w-0 shadow-none">
       <CardContent className="p-6">
         <div className="mb-6 flex items-center justify-between"><FileText className="size-5 text-muted-foreground" /><Badge variant={form.isPublished ? "default" : "secondary"}>{form.archived ? "Archived" : form.isPublished ? "Published" : "Draft"}</Badge></div>
         <Link href={`/forms/${form.id}`} className="fold-card-link rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"><h2 className="break-words text-base font-semibold tracking-normal hover:underline">{form.draft.title}</h2></Link>
         <Link href={`/forms/${form.id}/responses`} className="fold-card-link mt-3 block text-sm text-primary underline underline-offset-4">{form.responseCount ?? 0} {form.responseCount === 1 ? "response" : "responses"}</Link>
         <p className="mt-2 text-xs text-muted-foreground">Edited {new Date(form.updatedAt).toLocaleDateString()}</p>
-        <div className="mt-5 flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => { setRenaming(form); setTitle(form.draft.title); }}>Rename</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => manage(form, "duplicate")}>Duplicate</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => manage(form, form.archived ? "restore" : "archive")}>{form.archived ? "Restore" : "Archive"}</Button></div>
+        <div className="mt-5 flex flex-wrap gap-2"><Button variant="outline" size="sm" disabled={busy} onClick={() => { setError(""); setRenaming(form); setTitle(form.draft.title); }}>Rename</Button><Button variant="outline" size="sm" disabled={busy} onClick={() => manage(form, "duplicate")}>Duplicate</Button><Button variant="ghost" size="sm" disabled={busy} onClick={() => manage(form, form.archived ? "restore" : "archive")}>{form.archived ? "Restore" : "Archive"}</Button></div>
       </CardContent>
     </Card>)}</div>}
-    <Dialog open={Boolean(renaming)} onOpenChange={(open) => { if (!open) setRenaming(null); }}><DialogContent><DialogHeader><DialogTitle>Rename form</DialogTitle><DialogDescription>This changes the draft title. Republish to update the public form.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (renaming) manage(renaming, "rename"); }}><Label htmlFor="rename-title">Form name</Label><Input id="rename-title" value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={200} /><Button disabled={busy}>Save name</Button></form></DialogContent></Dialog>
+    </TabsContent></Tabs>
+    <Dialog open={Boolean(renaming)} onOpenChange={(open) => { if (!open && !busy) { setRenaming(null); setError(""); } }}><DialogContent><DialogHeader><DialogTitle>Rename form</DialogTitle><DialogDescription>This changes the draft title. Republish to update the public form.</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (renaming) manage(renaming, "rename"); }}><Label htmlFor="rename-title">Form name</Label><Input disabled={busy} id="rename-title" value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={200} />{error && <ErrorNotice message={error} />}<Button disabled={busy}>Save name</Button></form></DialogContent></Dialog>
   </OwnerShell>;
 }
 

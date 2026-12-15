@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, ArrowLeft, Check, CircleDot, LoaderCircle, Monitor, Plus, Save, Send, Settings2, Smartphone } from "lucide-react";
+import { AlertCircle, Check, CircleDot, LoaderCircle, Monitor, Plus, Save, Send, Settings2, Smartphone } from "lucide-react";
 import { api } from "@/lib/api-client";
 import type { SavedForm } from "@/lib/form-types";
 import { blocksOf, followUpControllers, isChoice, isContent, parseAnswers, type Answers, type FieldType, type FormBlock, type FormSchema } from "@/lib/form-schema";
@@ -87,14 +87,13 @@ export function Editor({ id }: { id: string }) {
     </div>
   </> : undefined;
 
-  return <OwnerShell wide confirmLeave={confirmLeave} navigation={<FormNav id={id} active="editor" confirmLeave={confirmLeave} />} toolbar={toolbar}>
+  return <OwnerShell wide confirmLeave={confirmLeave} navigation={<FormNav id={id} active="editor" title={draft?.title} confirmLeave={confirmLeave} />} toolbar={toolbar}>
     {(error || loadError || saveError) && <div className="px-5 pt-5"><ErrorNotice message={error || loadError || `Draft not saved: ${saveError} Your edits are still here. Use Retry save.`} /></div>}
     {!form || !draft ? loadError ? <Link href="/" className="p-5 text-primary underline">Back to your workspace</Link> : <Loading /> : <>
       {notice && <p role="status" className="fold-notice">{notice}</p>}
       <div className="fold-mobile-switch" role="group" aria-label="Builder view"><Button variant={mobileView === "edit" ? "secondary" : "ghost"} aria-pressed={mobileView === "edit"} onClick={() => setMobileView("edit")}>Edit</Button><Button variant={mobileView === "preview" ? "secondary" : "ghost"} aria-pressed={mobileView === "preview"} onClick={() => setMobileView("preview")}>Preview</Button></div>
       <div className="fold-split" data-view={mobileView}>
         <section aria-label="Form editor" className="fold-edit-pane">
-          <Link href="/" className="fold-back-link" onNavigate={event => { if (!confirmLeave()) event.preventDefault(); }}><ArrowLeft className="size-4" />All forms</Link>
           <div className="fold-editor-intro"><h1 className="sr-only">Edit form</h1><p className="fold-editor-eyebrow">{form.archived ? "Archived form" : form.isPublished ? "Published form" : "Draft form"}</p>
             <Label htmlFor="title" className="sr-only">Form title</Label><Input id="title" value={draft.title} disabled={busy} maxLength={200} className="fold-title-input" onChange={event => edit({ ...draft, title: event.target.value })} />
             <Label htmlFor="form-description" className="sr-only">Form description</Label><Textarea id="form-description" value={draft.description ?? ""} disabled={busy} maxLength={2000} placeholder="Add a description for your respondents…" className="fold-description-input" onChange={event => edit({ ...draft, description: event.target.value })} />
