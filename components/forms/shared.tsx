@@ -10,6 +10,7 @@ import type { SavedForm } from "@/lib/form-types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export function ErrorNotice({ message }: { message: string }) {
@@ -89,9 +90,18 @@ export function FormNav({ id, active, confirmLeave, title }: { title?: string; i
   return <nav aria-label="Breadcrumb" className="fold-form-nav">
     <Link className="hidden shrink-0 hover:text-foreground sm:inline" href="/" onNavigate={guard}>My forms</Link>
     <span aria-hidden className="hidden sm:inline">/</span>
-    {active === "editor"
-      ? <span className="max-w-60 truncate" title={formTitle}>{formTitle}</span>
-      : <Link className="flex h-11 min-w-0 max-w-60 items-center hover:text-foreground" href={pages.editor.href} title={formTitle}><span className="truncate">{formTitle}</span></Link>}
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          {active === "editor"
+            ? <span className="max-w-60 truncate" tabIndex={0}>{formTitle}</span>
+            : <Link className="flex h-11 min-w-0 max-w-60 items-center hover:text-foreground" href={pages.editor.href}><span className="truncate">{formTitle}</span></Link>}
+        </TooltipTrigger>
+        <TooltipContent collisionPadding={12} className="max-w-[min(18rem,var(--radix-tooltip-content-available-width))] max-h-[min(12rem,var(--radix-tooltip-content-available-height))] overflow-y-auto [overflow-wrap:anywhere]">
+          {formTitle}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
     <span aria-hidden>/</span>
     <div className="hidden items-center gap-1 sm:flex">
       {Object.entries(pages).map(([key, page]) =>
