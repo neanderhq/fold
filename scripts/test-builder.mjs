@@ -136,7 +136,10 @@ try {
   await request(publicPath, { expected: 404 });
   assert.deepEqual((await request(`${path}/responses/${original.id}`, { cookie: first })).data, original); checks++;
   await request(`${path}/publish`, { method: "POST", cookie: first, body: {} });
-  const race = await Promise.all([request(publicPath, { method: "POST", body: { revision: currentRevision, answers: currentAnswers }, expected: [201, 404] }), request(`${path}/archive`, { method: "POST", cookie: first, body: {} })]);
+  // Publishing again picks up the renamed draft, so the public form has a new revision.
+  const { revision: renamedRevision } = (await request(publicPath)).data;
+  assert.notEqual(renamedRevision, currentRevision); checks++;
+  const race = await Promise.all([request(publicPath, { method: "POST", body: { revision: renamedRevision, answers: currentAnswers }, expected: [201, 404] }), request(`${path}/archive`, { method: "POST", cookie: first, body: {} })]);
   const expectedTotal = 24 + (race[0].response.status === 201 ? 1 : 0);
   assert.equal(race.length, 2); checks++;
   for (let index = 0; index < 3; index++) await request(publicPath, { method: "POST", body: { answers: currentAnswers }, expected: 404 });
