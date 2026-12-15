@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
 import pg from "pg";
+import { verifyAuthRateLimit } from "./test-auth-rate-limit.mjs";
 import { startNativeFixtures } from "./test-native-services.mjs";
 
 const exec = promisify(execFile);
@@ -50,12 +51,12 @@ async function main() {
     }
     throw new Error("Fold runtime did not become ready");
   }
-  async function start(url) {
+  async function start(url, overrides = {}) {
     const runtime = new URL(url);
     if (!local && process.platform === "darwin") runtime.hostname = "host.docker.internal";
     const environment = {
       ...(local ? fixtures.environment : fixtures.runtimeEnvironment),
-      DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret,
+      DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret, ...overrides,
     };
     if (local) {
       child = spawn(process.execPath, [".next/standalone/server.js"], {
@@ -105,6 +106,12 @@ async function main() {
     fixtures = await startNativeFixtures();
     browser = await chromium.launch();
     const migrate = resolve(".neander/migrate.mjs");
+
+    const authLimits = await temporaryDb("auth_limits");
+    await run(process.execPath, [migrate], { env: fixtureEnv(authLimits) });
+    await start(authLimits, { FOLD_AUTH_REQUESTS_PER_MINUTE: "3" });
+    await verifyAuthRateLimit(origin, authLimits);
+    await stop();
 
     const limits = await temporaryDb("submission_limits");
     const limitsEnv = fixtureEnv(limits);
