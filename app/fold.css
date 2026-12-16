@@ -203,7 +203,7 @@
 
 @media (max-width: 359px) {
   .fold-header-inner, .fold-toolbar { padding-inline: 8px; }
-  .fold-save-status { font-size: 11px; }
+  .fold-save-status { font-size: 12px; }
   .fold-save-status svg { display: none; }
   .fold-save-actions { gap: 4px; }
 }
@@ -439,4 +439,50 @@
   :is(.fold-workspace, .fold-auth, [data-slot="dialog-content"]) [data-slot="button"][data-variant="default"]:enabled:hover {
     background: linear-gradient(#205c97, #0c4781);
   }
+}
+
+/* Account form resilience for long addresses and narrow screens. */
+.fold-auth-card :where(form, fieldset, [role="alert"], [role="status"], p, h1, label) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fold-auth-card :is(a, button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+@media (max-width: 640px) {
+  .fold-auth-card :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, select) {
+    min-height: 44px;
+    font-size: 16px;
+    max-width: 100%;
+  }
+  .fold-auth-card :is(button, a):not([aria-label]) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 44px;
+  }
+  .fold-auth-card a:not([aria-label]):not([data-slot="button"]) {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+  }
+}
+
+/* Keep the text clear of the disclosure icon. Leave listboxes native. */
+select:is([id^="controller-"], [id^="matching-answer-"]):not([multiple]):not([size]) {
+  min-height: 36px;
+  max-width: 100%;
+  appearance: none;
+  padding-inline-end: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23737373' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px;
+}
+select:is([id^="controller-"], [id^="matching-answer-"]):not([multiple]):not([size]):dir(rtl) { background-position: left 12px center; }
+@media (forced-colors: active) {
+  select:is([id^="controller-"], [id^="matching-answer-"]):not([multiple]):not([size]) { appearance: auto; background-image: none; }
+}
+@media (max-width: 640px) {
+  select:is([id^="controller-"], [id^="matching-answer-"]):not([multiple]):not([size]) { min-height: 44px; font-size: 16px; }
 }
