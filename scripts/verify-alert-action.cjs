@@ -49,7 +49,38 @@ async function tabToAction(page, action) {
   assert.fail("Tab never reached the response-alert action");
 }
 
-async function verifyAlertAction(page, name, state) {
+async function verifyBreadcrumbTooltip(page, title) {
+  const nav = page.getByRole("navigation", { name: "Breadcrumb", exact: true });
+  const breadcrumb = nav.getByRole("link", { name: title, exact: true });
+  await nav.getByRole("link", { name: "My forms", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await breadcrumb.evaluate(link => link === document.activeElement),
+    "Tab must reach the form title breadcrumb");
+
+  const tooltip = page.locator('[data-slot="tooltip-content"]').filter({
+    has: page.getByRole("tooltip", { name: title, exact: true }),
+  });
+  await tooltip.waitFor({ state: "visible" });
+  const exit = await tooltip.evaluateHandle(content => ({
+    dismissed: new Promise(resolve => {
+      // Sample before the first paint after blur, while an exit fade would still be visible.
+      document.activeElement.addEventListener("blur", () => {
+        requestAnimationFrame(() => resolve(!content.isConnected));
+      }, { once: true });
+    }),
+  }));
+  try {
+    await page.keyboard.press("Tab");
+    assert.ok(await breadcrumb.evaluate(link => link !== document.activeElement),
+      "Tab must leave the form title breadcrumb");
+    assert.ok(await exit.evaluate(result => result.dismissed),
+      "The breadcrumb tooltip must be removed before the first paint after Tab moves focus away");
+  } finally {
+    await exit.dispose();
+  }
+}
+
+async function verifyAlertAction(page, name, state, { breadcrumbTitle } = {}) {
   const initial = page.viewportSize();
   const action = page.getByRole("button", { name, exact: true });
   const evidence = process.env.FOLD_ALERT_ACTION_EVIDENCE;
@@ -58,6 +89,9 @@ async function verifyAlertAction(page, name, state) {
     for (const [view, width, height] of views) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => document.fonts.ready);
+      if (view === "desktop" && breadcrumbTitle) {
+        await verifyBreadcrumbTooltip(page, breadcrumbTitle);
+      }
       await tabToAction(page, action);
       await action.evaluate(button => button.scrollIntoView({ block: "center" }));
       const target = await measureAction(action);

@@ -199,7 +199,7 @@ async function main() {
     await page.reload();
     await page.getByText("Delivery failed", { exact: true }).waitFor();
     await capture(page, "rejection-phone");
-    await verifyAlertAction(page, "Retry delivery", "rejected");
+    await verifyAlertAction(page, "Retry delivery", "rejected", { breadcrumbTitle: form.draft.title });
     await setMode("ok");
     await page.getByRole("button", { name: "Retry delivery" }).press("Enter");
     await page.getByRole("button", { name: "Retry delivery" }).waitFor({ state: "hidden" });
