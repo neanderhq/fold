@@ -17,9 +17,11 @@ const FORM = "f01d0000-0000-4000-8000-000000000001";
 
 async function main() {
   const local = process.argv.includes("--standalone");
+  const builderOnly = process.argv.includes("--builder-only");
   const image = process.env.NEANDER_TEMPLATE_IMAGE, databaseUrl = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
   const password = process.env.DEMO_PASSWORD;
-  assert.ok((image || local) && databaseUrl && password, "Use a built app, a disposable database and seed password");
+  assert.ok((image || local) && databaseUrl, "Use a built app and a disposable database");
+  if (!builderOnly) assert.ok(password, "Supply a seed password for the full production suite");
   assert.equal(process.env.DATABASE_URL, databaseUrl);
   const origin = new URL(process.env.FOLD_APP_URL ?? process.env.NEANDER_TEMPLATE_TEST_ORIGIN);
   const testAppSecret = process.env.FOLD_APP_SECRET ?? randomBytes(32).toString("hex");
@@ -95,6 +97,9 @@ async function main() {
     return { ...process.env, ...fixtures.environment, DATABASE_URL: url, NEANDER_TEMPLATE_TEST_DATABASE_URL: url,
       FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret, PLAYWRIGHT_MODULE: "playwright" };
   }
+  async function verifyBuilder(url) {
+    await run(process.execPath, ["scripts/test-builder.mjs", `--origin=${origin.origin}`], { env: fixtureEnv(url) });
+  }
   async function json(response, status = 200) {
     assert.equal(response.status(), status, await response.text());
     return response.json();
@@ -103,8 +108,15 @@ async function main() {
   try {
     await db.connect(); connected = true;
     fixtures = await startNativeFixtures();
-    browser = await chromium.launch();
     const migrate = resolve(".neander/migrate.mjs");
+    if (builderOnly) {
+      const builder = await temporaryDb("builder");
+      await run(process.execPath, [migrate], { env: fixtureEnv(builder) });
+      await start(builder);
+      await verifyBuilder(builder);
+      return;
+    }
+    browser = await chromium.launch();
 
     const limits = await temporaryDb("submission_limits");
     const limitsEnv = fixtureEnv(limits);
@@ -223,7 +235,7 @@ async function main() {
     const env = fixtureEnv(databaseUrl);
     await run(process.execPath, ["scripts/test-foundation.mjs", "--in-process"], { env });
     await run(process.execPath, ["scripts/test-foundation.mjs", `--origin=${origin.origin}`], { env });
-    await run(process.execPath, ["scripts/test-builder.mjs", `--origin=${origin.origin}`], { env });
+    await verifyBuilder(databaseUrl);
     await run(process.execPath, ["scripts/test-managed-account.mjs"], { env });
     await run(process.execPath, ["scripts/test-sheets.mjs"], { env });
     for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional"]) {
