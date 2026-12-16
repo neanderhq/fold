@@ -42,7 +42,7 @@ export function DeliverySettings({ id }: { id: string }) {
   }
 
   const alert = settings?.alert;
-  return <OwnerShell navigation={<FormNav id={id} active="integrations" />}>
+  return <OwnerShell navigation={<FormNav id={id} active="integrations" />} scrollHeaderOnMobile>
     <div className="mb-8">
       <h1 className="text-2xl font-semibold tracking-tight">Integrations</h1>
       <p className="mt-3 text-muted-foreground">Choose where this form sends new responses.</p>

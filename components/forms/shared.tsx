@@ -21,7 +21,14 @@ export function Loading() {
   return <div role="status" className="space-y-4 py-12"><span className="sr-only">Loading…</span><Skeleton className="h-8 w-48" /><Skeleton className="h-32 w-full" /></div>;
 }
 
-export function OwnerShell({ children, navigation, toolbar, wide = false, confirmLeave }: { children: ReactNode; navigation?: ReactNode; toolbar?: ReactNode; wide?: boolean; confirmLeave?: () => boolean }) {
+export function OwnerShell({ children, navigation, toolbar, wide = false, confirmLeave, scrollHeaderOnMobile = false }: {
+  children: ReactNode;
+  navigation?: ReactNode;
+  toolbar?: ReactNode;
+  wide?: boolean;
+  confirmLeave?: () => boolean;
+  scrollHeaderOnMobile?: boolean;
+}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [owner, setOwner] = useState<{ name: string; email: string }>();
@@ -46,7 +53,7 @@ export function OwnerShell({ children, navigation, toolbar, wide = false, confir
     finally { setBusy(false); }
   }
   return <div className="fold-workspace min-h-screen text-foreground">
-    <header data-ui="shell-header" className="fold-header"><div className="fold-header-inner">
+    <header data-ui="shell-header" className={scrollHeaderOnMobile ? "fold-header fold-header-scroll-mobile" : "fold-header"}><div className="fold-header-inner">
       <Link href="/" className="fold-home" aria-label="Fold home" onNavigate={event => { if (confirmLeave && !confirmLeave()) event.preventDefault(); }}><FoldBrand /></Link>
       {navigation || <nav aria-label="Breadcrumb" className="fold-form-nav"><span aria-current="page">My forms</span></nav>}
       <DropdownMenu modal={false}>
