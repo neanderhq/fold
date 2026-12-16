@@ -17,6 +17,11 @@ workspace as a fixture. `pnpm db:migrate` applies committed migrations using
 `.env.local`; `pnpm dev` runs at `http://127.0.0.1:3000` by default. The configured
 `FOLD_APP_URL` must match that exact origin.
 
+Sign-in and signup share a database-backed limit of 600 requests per minute
+per deployment and 30 per forwarded caller. Set
+`FOLD_AUTH_REQUESTS_PER_MINUTE` to an integer from 1 to 600 to lower the
+deployment limit for an isolated fixture or runtime.
+
 | Command | Purpose |
 | --- | --- |
 | `pnpm check` | TypeScript checks |

@@ -2,7 +2,7 @@ import { after } from "next/server.js";
 import { authenticate, getSession, signOut } from "@/server/auth";
 import { HttpError, endpoint, json, readJson, requireOrigin } from "@/server/http";
 import { confirmRecovery, recoveryConfiguration, requestRecovery, RESET_CONFIRMATION } from "@/server/password-recovery";
-import { recoveryRateStorage } from "@/server/recovery-rate-limit";
+import { enforceAuthRateLimit, recoveryRateStorage } from "@/server/recovery-rate-limit";
 import { isRecord } from "@/lib/form-schema";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -50,8 +50,7 @@ export function POST(request: Request) {
     if (typeof password !== "string" || password.length < 10 || password.length > 128) throw new HttpError(400, "Use 10–128 characters for your password.");
     const name = action === "sign-up/email" && typeof body.name === "string" ? body.name.trim() : null;
     if (action === "sign-up/email" && (!name || name.length > 100)) throw new HttpError(400, "Your name is required (maximum 100 characters).");
-    const rate = await recoveryRateStorage.consume(`auth:${action}:${email}`, { window: 60, max: 10 });
-    if (!rate.allowed) throw new HttpError(429, "Too many requests. Try again later.");
+    await enforceAuthRateLimit(action, email, request.headers);
     return authenticate(email, password, name);
   });
 }
