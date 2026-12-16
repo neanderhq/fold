@@ -5,6 +5,7 @@ import { deliverySettingsApi } from "./delivery-settings";
 import { managedSheetsAccess } from "./google-sheets";
 import { responseSummaries } from "./response-summary";
 import { exportResponses } from "./response-export";
+import { listResponses } from "./response-list";
 import { getDb } from "./db";
 import { forms, responses } from "./schema";
 import { ensureWorkspace, requireOwner } from "./owner";
@@ -83,10 +84,7 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
         const paged = url.searchParams.has("page");
         const page = Number(url.searchParams.get("page") ?? 1);
         if (!Number.isInteger(page) || page < 1 || page > 1000000) throw new HttpError(400, "Invalid page.");
-        const records = await db.select().from(responses).where(filters).orderBy(desc(responses.createdAt), desc(responses.id)).limit(paged ? 20 : 1000).offset(paged ? (page - 1) * 20 : 0);
-        if (!paged) return json(records);
-        const [total] = await db.select({ count: count() }).from(responses).where(filters);
-        return json({ records, total: total.count, page, pageSize: 20 });
+        return json(await listResponses(db, filters, paged ? page : undefined));
       }
       throw new HttpError(404, "Not found.");
     }
