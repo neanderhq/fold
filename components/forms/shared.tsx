@@ -50,10 +50,11 @@ export function OwnerShell({ children, navigation, toolbar, wide = false, confir
       <Link href="/" className="fold-home" aria-label="Fold home" onNavigate={event => { if (confirmLeave && !confirmLeave()) event.preventDefault(); }}><FoldBrand /></Link>
       {navigation || <nav aria-label="Breadcrumb" className="fold-form-nav"><span aria-current="page">My forms</span></nav>}
       <DropdownMenu modal={false}>
-        <DropdownMenuTrigger data-ui="account" disabled={busy} aria-label={initials ? `${accountLabel} (${initials})` : accountLabel} className="ml-auto flex min-h-11 shrink-0 items-center gap-1 rounded-md hover:bg-muted">
+        <DropdownMenuTrigger data-ui="account" disabled={busy} className="ml-auto flex min-h-11 shrink-0 items-center gap-1 rounded-md hover:bg-muted">
           <span data-ui="avatar" className="grid size-8 place-items-center rounded-full bg-teal-100 text-xs font-semibold text-teal-900">
-            {initials || <UserRound size={16}/>}
+            {initials || <UserRound size={16} aria-hidden />}
           </span>
+          <span className="sr-only">{accountLabel}</span>
           <ChevronDown aria-hidden className="size-4 text-muted-foreground"/>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
