@@ -408,7 +408,7 @@ async function answerFields(page, schema, prefix = '') {
         activePage = page;
         await page.goto(origin);
         await page.getByRole('heading', { name: 'My forms', exact: true }).waitFor();
-        await page.getByRole('button', { name: /^Account menu/ }).click();
+        await page.getByRole('button', { name: /\bAccount menu\b/ }).click();
         await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
         await page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor();
       }

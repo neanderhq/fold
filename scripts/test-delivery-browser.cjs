@@ -140,6 +140,7 @@ async function main() {
     const page = await owner.newPage();
     await page.goto(`/forms/${form.id}/integrations`);
     const status = page.getByRole("status", { name: "Alert status" });
+    const accountMenu = page.getByRole("button", { name: "WO Account menu for Workshop organizer", exact: true });
     await page.getByRole("button", { name: "Send verification code" }).press("Enter");
     await status.getByText("Verification required").waitFor();
     const verify = await events(ownerEmail, "Verify your Fold alert address");
@@ -199,7 +200,8 @@ async function main() {
     await page.reload();
     await page.getByText("Delivery failed", { exact: true }).waitFor();
     await capture(page, "rejection-phone");
-    await verifyAlertAction(page, "Retry delivery", "rejected");
+    await accountMenu.waitFor();
+    await verifyAlertAction(page, "Retry delivery", "rejected", { breadcrumbTitle: form.draft.title });
     await setMode("ok");
     await page.getByRole("button", { name: "Retry delivery" }).press("Enter");
     await page.getByRole("button", { name: "Retry delivery" }).waitFor({ state: "hidden" });
@@ -227,6 +229,7 @@ async function main() {
     await page.getByText("which can result in two copies", { exact: false }).waitFor();
     assert.equal(await page.getByRole("button", { name: "Retry delivery" }).count(), 0);
     await capture(page, "unconfirmed-phone");
+    await accountMenu.waitFor();
     await verifyAlertAction(page, "Check send status", "unconfirmed");
     await settle(key, "accepted");
     await page.getByRole("button", { name: "Check send status", exact: true }).press("Enter");

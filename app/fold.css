@@ -178,6 +178,7 @@
   .fold-type-label > span { display: none; }
 }
 @media (max-width: 767px) {
+  .fold-header-scroll-mobile { position: static; }
   .fold-header-inner, .fold-toolbar { gap: 8px; padding-inline: 12px; }
   .fold-form-nav { gap: 6px; }
   .fold-save-status svg { flex: none; }
