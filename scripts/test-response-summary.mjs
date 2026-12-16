@@ -3,10 +3,12 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { Client } from "pg";
-import { GET, POST } from "../app/api/forms/[[...path]]/route.ts";
-import { POST as signUp } from "../app/api/auth/[...all]/route.ts";
-import { getDb } from "../server/db.ts";
+import { require as requireTsx } from "tsx/cjs/api";
 import { startNativeFixtures } from "./test-native-services.mjs";
+
+const { GET, POST } = requireTsx("../app/api/forms/[[...path]]/route.ts", import.meta.url);
+const { POST: signUp } = requireTsx("../app/api/auth/[...all]/route.ts", import.meta.url);
+const { getDb } = requireTsx("../server/db.ts", import.meta.url);
 
 const adminUrl = new URL(process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL);
 assert.ok(process.env.DATABASE_URL === process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL
