@@ -10,7 +10,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const { parseSchema, parseAnswers, answerErrors, blocksOf, pagesOf, fieldTypes, appearances } = await import("../lib/form-schema.ts");
 const { csvCell, responseCsv } = await import("../lib/response-csv.ts");
 const { formStarters, starterDraft } = await import("../lib/form-starters.ts");
-const { summarizeAnswerCounts } = await import("../lib/response-summary.ts");
+const { formatQuestionSummary } = await import("../lib/response-summary.ts");
 const field = (type, extra = {}) => ({ id: randomUUID(), type, label: `Test ${type}`, required: true, ...extra });
 const schema = (block) => ({ title: "Feedback", blocks: [block] });
 const cases = {
@@ -112,20 +112,20 @@ test("starter forms produce valid, unpublished content with fresh question IDs",
   assert.throws(() => starterDraft("missing"));
   assert.throws(() => starterDraft(""));
 });
-test("answer summaries weight counts, include unanswered questions and preserve versions", () => {
-  const rating = { id: randomUUID(), label: "Experience", type: "rating", max: 5 };
-  const choice = { id: randomUUID(), label: "Worked well", type: "multi_choice", options: ["Clarity", "Support"] };
-  const summaries = summarizeAnswerCounts([
-    { question: rating, answer: 5, count: 2 }, { question: rating, answer: 2, count: 1 }, { question: rating, answer: "", count: 1 },
-    { question: choice, answer: ["Clarity", "Support"], count: 2 }, { question: choice, answer: ["Support"], count: 1 }, { question: choice, answer: [], count: 1 },
-    { question: { ...rating, label: "New wording", max: 10 }, answer: 9, count: 1 },
-    { question: { ...choice, options: ["Clarity", "Speed"] }, answer: ["Speed"], count: 1 },
+test("summary formatting preserves option order and fills in zero counts", () => {
+  const choice = { id: randomUUID(), label: "Worked well", type: "multi_choice", options: ["Clarity", "constructor", "__proto__", "Support"] };
+  const summary = formatQuestionSummary({
+    question: choice, responses: 4, answered: 3, average: null, option_counts: { Support: 3, Clarity: 2 },
+  });
+  assert.deepEqual(summary.options, [
+    { label: "Clarity", count: 2 }, { label: "constructor", count: 0 },
+    { label: "__proto__", count: 0 }, { label: "Support", count: 3 },
   ]);
-  assert.equal(summaries.length, 4);
-  assert.equal(summaries[0].average, 4); assert.equal(summaries[0].responses, 4); assert.equal(summaries[0].answered, 3);
-  assert.deepEqual(summaries[1].options, [{ label: "Clarity", count: 2 }, { label: "Support", count: 3 }]);
-  assert.equal(summaries[1].answered, 3); assert.equal(summaries[1].responses, 4);
-  assert.equal(summaries[2].average, 9); assert.equal(summaries[3].options[1].count, 1);
+  assert.equal(summary.key, JSON.stringify(choice));
+  const rating = { id: randomUUID(), label: "Experience", type: "rating", max: 3 };
+  const rated = formatQuestionSummary({ question: rating, responses: 2, answered: 1, average: 2, option_counts: { 2: 1 } });
+  assert.deepEqual(rated.options, [{ label: "1", count: 0 }, { label: "2", count: 1 }, { label: "3", count: 0 }]);
+  assert.equal(rated.average, 2);
 });
 
 test("conditional follow-ups share visible validation and exclude hidden data", async () => {

@@ -104,19 +104,20 @@
 
 .fold-workspace { background: var(--fold-workspace); }
 .fold-header { position: sticky; top: 0; z-index: 30; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }
-.fold-header-inner { display: flex; min-height: 56px; align-items: center; gap: 24px; padding: 8px 24px; }
-.fold-brand { display: inline-flex; flex: none; align-items: center; gap: 8px; font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; }
-.fold-header .fold-brand svg { width: 28px; height: 28px; }
-.fold-workspace-link { border-left: 1px solid var(--border); padding-left: 24px; font-size: 14px; font-weight: 500; }
-.fold-brand:focus-visible, .fold-workspace-link:focus-visible, .fold-back-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; border-radius: var(--radius-sm); }
-.fold-form-nav { display: flex; gap: 8px; align-items: center; }
-.fold-toolbar { display: flex; min-width: 0; align-items: center; justify-content: flex-end; gap: 20px; margin-left: auto; }
+.fold-header-inner { display: flex; height: 55px; align-items: center; gap: 16px; padding-inline: 24px; }
+.fold-home { display: inline-flex; align-items: center; min-height: 44px; flex: none; border-radius: var(--radius-sm); }
+.fold-brand { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
+.fold-brand-mark { display: grid; width: 28px; height: 28px; place-items: center; border-radius: 50%; background: #dbeafe; color: #1e40af; }
+.fold-home:focus-visible, .fold-form-nav :is(a, button):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.fold-form-nav { display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 14px; color: var(--muted-foreground); }
+.fold-form-nav [aria-current] { color: var(--foreground); }
+.fold-toolbar { position: sticky; top: 56px; z-index: 25; display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; padding-inline: 24px; background: var(--background); border-bottom: 1px solid var(--border); }
 .fold-save-status { display: flex; align-items: center; font-size: 12px; color: var(--muted-foreground); }
 .fold-save-actions { display: flex; gap: 8px; flex: none; }
 .fold-builder { background: var(--background); }
 .fold-notice { margin: 0; padding: 12px 24px; background: var(--fold-selected); border-bottom: 1px solid var(--border); }
 .fold-mobile-switch { display: none; }
-.fold-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; min-height: calc(100dvh - 56px); }
+.fold-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; min-height: calc(100dvh - 116px); }
 .fold-edit-pane { min-width: 0; padding: 24px 24px 48px; }
 .fold-title-input { height: auto; padding: 3px 0; border-color: transparent; box-shadow: none; font-size: 24px; font-weight: 600; letter-spacing: -.025em; }
 .fold-description-input { min-height: 46px; padding: 3px 0; border-color: transparent; box-shadow: none; resize: vertical; color: var(--muted-foreground); }
@@ -138,7 +139,7 @@
 .fold-settings summary::after { content: "+"; margin-left: auto; }
 .fold-settings[open] summary::after { content: "−"; }
 .fold-preview-pane { min-width: 0; padding: 24px 24px 48px; background: var(--fold-preview); border-left: 1px solid var(--border); }
-.fold-preview-toolbar { display: flex; position: sticky; top: 57px; z-index: 10; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; padding-block: 8px; background: var(--fold-preview); }
+.fold-preview-toolbar { display: flex; position: sticky; top: 116px; z-index: 10; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; padding-block: 8px; background: var(--fold-preview); }
 .fold-device-switch { display: inline-flex; flex: none; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); }
 .fold-preview-sheet, .fold-public-sheet { min-width: 0; margin: 24px auto 0; padding: 24px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--fold-shadow); overflow-wrap: anywhere; }
 .fold-preview-sheet.is-mobile { max-width: 390px; padding: 24px; }
@@ -150,8 +151,7 @@
 .fold-auth-column { display: flex; flex-direction: column; gap: 28px; width: min(100%, 440px); min-width: 0; }
 .fold-auth-branding { display: flex; justify-content: center; color: var(--foreground); }
 .fold-auth .fold-auth-wordmark { gap: 12px; font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -0.035em; border-radius: var(--radius-sm); }
-.fold-auth-wordmark svg { width: 44px; height: 44px; stroke-width: 1.6; }
-.fold-auth-wordmark:focus-visible { outline: 2px solid var(--ring); outline-offset: 6px; }
+.fold-auth-wordmark .fold-brand-mark { width: 44px; height: 44px; }
 .fold-auth-card { min-width: 0; padding: 32px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); color: var(--card-foreground); box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
 .fold-auth-content { display: flex; flex-direction: column; width: 100%; overflow-wrap: anywhere; }
 .fold-auth-title { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
@@ -164,8 +164,6 @@
 .fold-auth-forgot:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .fold-auth-card [data-slot="input"] { height: 44px; background: #fff; }
 .fold-auth-content [data-slot="button"] { width: 100%; height: auto; min-height: 44px; white-space: normal; text-align: center; }
-.fold-auth-content .fold-auth-submit { background: #171717; color: #fff; }
-.fold-auth-content .fold-auth-submit:hover { background: #2e2e2e; }
 .fold-auth-secondary { display: grid; gap: 12px; margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--border); }
 .fold-auth-footer { margin: 0; text-align: center; font-size: 12px; line-height: 16px; color: #525252; }
 .fold-recovery-card { display: flex; flex-direction: column; gap: 20px; margin-top: 28px; }
@@ -173,7 +171,6 @@
 .fold-recovery-note { font-size: 12px; text-align: center; color: var(--muted-foreground); }
 
 @media (min-width: 768px) and (max-width: 1199px) {
-  .fold-header-inner { gap: 16px; padding-inline: 24px; }
   .fold-save-detail { display: none; }
   .fold-toolbar { gap: 12px; }
   .fold-edit-pane, .fold-preview-pane { padding-inline: 24px; }
@@ -181,33 +178,37 @@
   .fold-type-label > span { display: none; }
 }
 @media (max-width: 767px) {
-  .fold-header-inner { flex-wrap: wrap; min-height: 56px; gap: 8px 16px; padding: 8px 16px; }
-  .fold-header-inner:has(.fold-toolbar) { height: 118px; align-content: center; }
-  .fold-workspace-link { padding-left: 16px; }
-  .fold-form-nav { margin-left: auto; }
-  .fold-toolbar { width: 100%; gap: 8px; justify-content: space-between; }
+  .fold-header-scroll-mobile { position: static; }
+  .fold-header-inner, .fold-toolbar { gap: 8px; padding-inline: 12px; }
+  .fold-form-nav { gap: 6px; }
+  .fold-save-status svg { flex: none; }
   .fold-save-status { font-size: 12px; }
   .fold-save-detail { display: none; }
   .fold-save-actions [data-slot="button"] { padding-inline: 12px; }
-  .fold-mobile-switch { display: flex; position: sticky; top: 119px; z-index: 20; justify-content: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--background); }
+  .fold-mobile-switch { display: flex; position: sticky; top: 116px; z-index: 20; justify-content: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--background); }
   .fold-mobile-switch button { flex: 1; }
-  .fold-split { display: block; min-height: calc(100dvh - 180px); }
+  .fold-split { display: block; min-height: calc(100dvh - 177px); }
   .fold-split[data-view="edit"] .fold-preview-pane, .fold-split[data-view="preview"] .fold-edit-pane { display: none; }
   .fold-edit-pane, .fold-preview-pane { padding: 24px 16px 40px; }
   .fold-question-row { gap: 8px; padding-inline: 10px; }
   .fold-type-label { width: auto; }
   .fold-type-label > span { display: none; }
   .fold-question-settings { padding: 12px 16px 20px; }
-  .fold-preview-toolbar { top: 180px; gap: 16px; }
+  .fold-preview-toolbar { top: 177px; gap: 16px; }
   .fold-preview-sheet, .fold-preview-sheet.is-mobile { margin-top: 24px; padding: 24px 16px; }
   .fold-public { padding: 0 16px 32px; }
   .fold-public-header { margin-inline: -16px; padding-inline: 16px; }
   .fold-public-sheet { margin-top: 24px; padding: 24px 16px; }
 }
 
+@media (max-width: 359px) {
+  .fold-header-inner, .fold-toolbar { padding-inline: 8px; }
+  .fold-save-status { font-size: 11px; }
+  .fold-save-status svg { display: none; }
+  .fold-save-actions { gap: 4px; }
+}
+
 /* Builder: editing, preview and sharing each have a clear home. */
-.fold-back-link { position: relative; display: inline-flex; align-items: center; gap: 8px; margin-bottom: 24px; font-size: 14px; color: var(--muted-foreground); }
-.fold-back-link:hover { color: var(--foreground); }
 .fold-editor-intro { margin-bottom: 24px; }
 .fold-editor-eyebrow { margin-bottom: 8px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
 .fold-editor-intro .fold-title-input { font-size: 24px; line-height: 32px; }
@@ -257,7 +258,6 @@
 }
 @media (max-width: 767px) {
   .fold-editor-intro { margin-bottom: 22px; }
-  .fold-back-link { margin-bottom: 20px; }
   .fold-save-status { max-width: 132px; }
   .fold-preview-sheet, .fold-preview-sheet.is-mobile { margin-top: 0; }
   .fold-question-row { gap: 8px; }
@@ -308,7 +308,6 @@
 .fold-public.fold-form-surface:is([data-form-appearance="paper"], [data-form-appearance="meadow"]) { background: var(--form-page); }
 .fold-form-surface .fold-public-sheet { border-color: var(--border); background: var(--form-paper); }
 .fold-form-surface .fold-public-header { min-height: 48px; color: var(--muted-foreground); background: transparent; }
-.fold-public-header .fold-brand { font-size: 15px; }
 .fold-form-surface .fold-form-body > header { margin-bottom: 36px; }
 .fold-form-body [data-slot="input"], .fold-form-body textarea, .fold-form-body [data-slot="select-trigger"] { min-height: 44px; }
 .fold-field { scroll-margin-top: 24px; }
@@ -406,10 +405,10 @@
 
 /* Phone touch areas: real 44px controls, plus a 44px hit area around small ones. */
 @media (max-width: 767px) {
-  :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="tabs-trigger"], [data-slot="switch"], [data-slot="dropdown-menu-trigger"], .fold-brand, .fold-workspace-link, .fold-back-link, .fold-drag-handle, .fold-question-more summary, .touch-target):not(.absolute, .fixed, .sticky) {
+  :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="tabs-trigger"], [data-slot="switch"], [data-slot="dropdown-menu-trigger"], .fold-home, .fold-drag-handle, .fold-question-more summary, .touch-target):not(.absolute, .fixed, .sticky) {
     position: relative;
   }
-  :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="tabs-trigger"], [data-slot="switch"], [data-slot="dropdown-menu-trigger"], [data-slot="dialog-close"], .fold-brand, .fold-workspace-link, .fold-back-link, .fold-drag-handle, .fold-question-more summary, .touch-target)::before {
+  :is([data-slot="button"], [data-slot="select-trigger"], [data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="tabs-trigger"], [data-slot="switch"], [data-slot="dropdown-menu-trigger"], [data-slot="dialog-close"], .fold-home, .fold-drag-handle, .fold-question-more summary, .touch-target)::before {
     content: "";
     position: absolute;
     inset: min(0px, calc((100% - 44px) / 2));
@@ -429,3 +428,15 @@
 /* Family spec: page titles 24/32, section titles 16/24, dialogs 16px radius. */
 :is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) { border-radius: 16px; }
 :is([data-slot="card-title"], [data-slot="dialog-title"], [data-slot="alert-dialog-title"]) { font-size: 16px; line-height: 24px; font-weight: 600; }
+
+:is(.fold-workspace, .fold-auth, [data-slot="dialog-content"]) [data-slot="button"][data-variant="default"]:not([data-slot="calendar-day-button"]) {
+  border: 1px solid #0c589c;
+  background: linear-gradient(#3376b7, #1769b0 55%, #2069aa);
+  color: white;
+  box-shadow: inset 0 1px 0 #ffffff52, 0 1px 2px #0001;
+}
+@media (hover: hover) {
+  :is(.fold-workspace, .fold-auth, [data-slot="dialog-content"]) [data-slot="button"][data-variant="default"]:enabled:hover {
+    background: linear-gradient(#205c97, #0c4781);
+  }
+}

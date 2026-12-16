@@ -36,6 +36,12 @@ async function api(page, pathname, method = 'GET', body) {
     return { status: response.status, data: await response.json() };
   }, { pathname, method, body });
 }
+async function chooseDate(page, label, day, nextMonth = false) {
+  await page.getByLabel(label, { exact: true }).click();
+  if (nextMonth) await page.getByRole('button', { name: /next month/i }).click();
+  await page.locator(`[data-slot="popover-content"][data-state="open"] [role="gridcell"][data-day="${day}"] button`).click();
+}
+
 async function authenticate(page, owner, signup) {
   activePage = page;
   await page.goto(origin);
@@ -263,14 +269,16 @@ async function answerFields(page, schema, prefix = '') {
       await owner.getByLabel('Search responses', { exact: true }).fill('Fictional detailed');
       await owner.getByRole('button', { name: 'Apply filters', exact: true }).click();
       await owner.getByText('1 response', { exact: true }).waitFor();
-      await owner.getByLabel('From (UTC)', { exact: true }).fill('2099-01-01');
+      const nextMonth = new Date();
+      nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1, 1);
+      await chooseDate(owner, 'From (UTC)', nextMonth.toISOString().slice(0, 10), true);
       await owner.getByRole('button', { name: 'Apply filters', exact: true }).click();
       await owner.getByRole('heading', { name: 'No matching responses', exact: true }).waitFor();
       await owner.getByRole('button', { name: 'Clear filters', exact: true }).waitFor();
       await shot(owner, `${size.name}-filtered-empty`);
       await owner.getByRole('button', { name: 'Clear filters', exact: true }).click();
       assert.equal(await owner.getByLabel('Search responses', { exact: true }).inputValue(), '');
-      assert.equal(await owner.getByLabel('From (UTC)', { exact: true }).inputValue(), '');
+      assert.equal(await owner.getByLabel('From (UTC)', { exact: true }).innerText(), 'Any date');
       await owner.getByText('1 response', { exact: true }).waitFor();
       const downloadPromise = owner.waitForEvent('download');
       await owner.getByRole('button', { name: 'Export CSV', exact: true }).click();
@@ -310,8 +318,8 @@ async function answerFields(page, schema, prefix = '') {
         }
         await owner.goto(`${origin}/forms/${fixtureId}/responses`);
         await owner.getByLabel('Search responses', {exact: true}).fill('Batch export selection');
-        await owner.getByLabel('From (UTC)', {exact: true}).fill(today);
-        await owner.getByLabel('To (UTC)', {exact: true}).fill(today);
+        await chooseDate(owner, 'From (UTC)', today);
+        await chooseDate(owner, 'To (UTC)', today);
         await owner.getByRole('button', {name: 'Apply filters', exact: true}).click();
         await owner.getByText('110 responses of 112 total', {exact: true}).waitFor();
         const exported = [];
@@ -367,11 +375,11 @@ async function answerFields(page, schema, prefix = '') {
       await owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }).waitFor({ state: 'hidden' });
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`, 'POST', { answers: {} })).status, 404);
       activePage = owner;
-      await owner.getByRole('button', { name: 'Archived forms', exact: true }).click();
+      await owner.getByRole('tab', { name: 'Archived forms', exact: true }).click();
       await owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }).waitFor();
       await shot(owner, `${size.name}-archived`);
       await owner.getByRole('button', { name: 'Restore', exact: true }).click();
-      await owner.getByRole('button', { name: 'Active forms', exact: true }).click();
+      await owner.getByRole('tab', { name: 'Active forms', exact: true }).click();
       await owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }).waitFor();
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`)).status, 404);
       assert.deepEqual((await api(owner, `/api/forms/${formId}/responses/${original.id}`)).data, original);
@@ -400,7 +408,8 @@ async function answerFields(page, schema, prefix = '') {
         activePage = page;
         await page.goto(origin);
         await page.getByRole('heading', { name: 'My forms', exact: true }).waitFor();
-        await page.getByRole('button', { name: 'Log out', exact: true }).click();
+        await page.getByRole('button', { name: /\bAccount menu\b/ }).click();
+        await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
         await page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor();
       }
       for (const context of contexts) await context.close();
