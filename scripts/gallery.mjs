@@ -67,13 +67,16 @@ async function gallery(browser) {
   await mkdir('.neander/screenshots',{recursive:true});
   const page = await browser.newPage({baseURL:env.FOLD_APP_URL, viewport:{width:1440,height:960},
     locale:'en-US',timezoneId:'UTC',reducedMotion:'reduce'});
-  async function capture(name, target, { keepFocus = false } = {}) {
+  async function capture(name, target, { keepFocus = false, settlePaint = false } = {}) {
     await target.first().waitFor();
     await page.mouse.move(1,1);
-    await page.evaluate(async keepFocus => {
+    await page.evaluate(async ({ keepFocus, settlePaint }) => {
       await document.fonts.ready;
       if (!keepFocus) document.activeElement?.blur();
-    }, keepFocus);
+      if (settlePaint) {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }
+    }, { keepFocus, settlePaint });
     await page.screenshot({path:'.neander/screenshots/'+name+'.png',animations:'disabled',caret:'hide'});
   }
   // The shell fetches the owner profile independently of the page content.
@@ -83,7 +86,12 @@ async function gallery(browser) {
   await page.getByLabel('Password',{exact:true}).fill(env.DEMO_PASSWORD);
   await page.getByRole('button',{name:'Log in',exact:true}).click();
   await owner.waitFor();
-  await capture('cover',page.getByRole('heading',{name:'Customer feedback',exact:true}));
+  const activeForms = page.getByRole('tabpanel', { name: 'Active forms', exact: true });
+  for (const title of ['Project enquiry', 'Workshop registration', 'Customer feedback']) {
+    await activeForms.getByRole('heading', { name: title, exact: true }).waitFor();
+  }
+  // Let the full card grid paint after fonts load and focus leaves the sign-in flow.
+  await capture('cover', activeForms, { settlePaint: true });
   await page.getByRole('button',{name:'New form',exact:true}).click();
   await capture('start-form',page.getByRole('dialog',{name:'Start your next form'}));
   await page.goto('/forms/'+feedback);
