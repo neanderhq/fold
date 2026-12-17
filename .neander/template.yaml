@@ -26,7 +26,7 @@ included:
   - PostgreSQL migrations and Neander-managed authentication
   - Fictional forms and five sample responses
   - Password recovery and opt-in owner alert guides
-thumbnail: .neander/thumbnail.png
+thumbnail: .neander/screenshots/cover.png
 screenshots:
   - .neander/screenshots/conditional-follow-up.png
   - .neander/screenshots/registration.png
