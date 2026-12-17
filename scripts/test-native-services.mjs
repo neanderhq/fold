@@ -1,10 +1,11 @@
 // Official Auth emulator and a loopback managed email API fixture. No cloud accounts.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +26,7 @@ async function unusedPort() {
   return port;
 }
 
-export async function startNativeFixtures() {
+export async function startNativeFixtures({ withSharedCredentials = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "fold-managed-test-"));
   const [authPort, hubPort, logPort] = await Promise.all([unusedPort(), unusedPort(), unusedPort()]);
   const projectId = "demo-fold-" + randomUUID().slice(0, 8);
@@ -44,8 +45,9 @@ export async function startNativeFixtures() {
     stream.on("data", chunk => { diagnostic = (diagnostic + chunk).slice(-2500); });
   }
   const prior = process.env.FIREBASE_AUTH_EMULATOR_HOST;
-  let admin, mail;
+  let admin, mail, secure;
   const close = async () => {
+    if (secure?.listening) await new Promise(resolve => secure.close(resolve));
     if (mail?.listening) await new Promise(resolve => mail.close(resolve));
     if (admin) await deleteApp(admin);
     if (prior === undefined) delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -73,16 +75,20 @@ export async function startNativeFixtures() {
     const cancellationModes = new Map();
     const accountRequests = [];
     const accountLinkPath = "/cloud/auth/account-link";
+    const startingKey = withSharedCredentials ? randomBytes(32).toString("base64url") : null;
+    const credentialCalls = { metadata: 0, google: 0, appPass: 0, redirect: 0 };
     let mode = "ok";
     let linkMode = "issue";
     const write = (response, status, data) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
-    mail = createServer(async (request, response) => {
+    const handler = async (request, response) => {
       if (request.url === "/fixture/events") return write(response, 200, events);
       if (request.url === "/fixture/requests") return write(response, 200, requests);
       if (request.url === "/fixture/account-links") return write(response, 200, accountRequests);
+      if (request.url === "/fixture/account-link-credentials") return write(response, 200, credentialCalls);
       const url = new URL(request.url, "http://127.0.0.1");
       const audience = "http://" + request.headers.host + accountLinkPath;
       if (url.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
+        credentialCalls.metadata++;
         assert.equal(request.headers["metadata-flavor"], "Google");
         assert.equal(url.searchParams.get("audience"), audience);
         const claims = Buffer.from(JSON.stringify({ aud: audience, exp: Math.floor(Date.now() / 1000) + 3600, sub: "123456" })).toString("base64url");
@@ -96,14 +102,25 @@ export async function startNativeFixtures() {
         linkMode = data.mode;
         return response.writeHead(204).end();
       }
+      if (url.pathname === "/fixture/account-link-redirect") {
+        credentialCalls.redirect++;
+        return write(response, 500, {});
+      }
       if (url.pathname === accountLinkPath && request.method === "POST") {
-        const match = /^Bearer fold-fixture\.([\w-]+)\.signature$/.exec(request.headers.authorization ?? "");
-        assert.ok(match, "The account-link request must authenticate as the workload");
-        assert.equal(JSON.parse(Buffer.from(match[1], "base64url").toString()).aud, audience);
+        if (request.socket.encrypted) {
+          credentialCalls.appPass++;
+          assert.ok(request.headers.authorization === `Bearer ${startingKey}`, "Require the synthetic starting key over HTTPS");
+        } else {
+          credentialCalls.google++;
+          const match = /^Bearer fold-fixture\.([\w-]+)\.signature$/.exec(request.headers.authorization ?? "");
+          assert.ok(match, "The account-link request must authenticate as the workload");
+          assert.equal(JSON.parse(Buffer.from(match[1], "base64url").toString()).aud, audience);
+        }
         assert.deepEqual(Object.keys(data).sort(), ["email", "purpose"]);
         assert.equal(data.purpose, "reset");
         accountRequests.push(data);
         if (linkMode === "unavailable") return write(response, 503, { status: "unavailable" });
+        if (linkMode === "redirect") return response.writeHead(307, { location: "/fixture/account-link-redirect" }).end();
         if (linkMode === "no_action") return write(response, 200, { status: "no_action" });
         const link = new URL(await auth.generatePasswordResetLink(data.email));
         return write(response, 200, { status: "issued", code: link.searchParams.get("oobCode") });
@@ -168,9 +185,22 @@ export async function startNativeFixtures() {
       if (action === "lost") return request.socket.destroy();
       if (action === "malformed") return write(response, 200, { status: "accepted" });
       return write(response, 202, { status: "queued" });
-    });
+    };
+    mail = createServer(handler);
     const mailPort = await listen(mail);
     const address = "http://127.0.0.1:" + mailPort;
+    let sharedCredentials;
+    if (startingKey) {
+      const certificate = join(directory, "account-link-ca.pem");
+      const tlsKey = join(directory, "account-link-tls.key");
+      const startingKeyFile = join(directory, "starting-key");
+      execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,DNS:host.docker.internal",
+        "-keyout", tlsKey, "-out", certificate], { stdio: "ignore" });
+      await writeFile(startingKeyFile, startingKey + "\n", { mode: 0o644 });
+      secure = createSecureServer({ key: await readFile(tlsKey), cert: await readFile(certificate) }, handler);
+      sharedCredentials = { port: await listen(secure), certificate, startingKeyFile };
+    }
     const environment = {
       NEANDER_AUTH_PROJECT_ID: projectId, NEANDER_AUTH_TENANT_ID: tenant.tenantId,
       NEANDER_AUTH_API_KEY: "fold-emulator-only", FIREBASE_AUTH_EMULATOR_HOST: emulated,
@@ -182,6 +212,6 @@ export async function startNativeFixtures() {
     const host = process.platform === "darwin" ? "host.docker.internal" : "127.0.0.1";
     return { environment, runtimeEnvironment: { ...environment, FIREBASE_AUTH_EMULATOR_HOST: `${host}:${authPort}`,
       NEANDER_EMAIL_API_URL: `http://${host}:${mailPort}`, GCE_METADATA_HOST: `${host}:${mailPort}`,
-      NEANDER_AUTH_ACCOUNT_LINK_URL: `http://${host}:${mailPort}${accountLinkPath}` }, mail: address, close };
+      NEANDER_AUTH_ACCOUNT_LINK_URL: `http://${host}:${mailPort}${accountLinkPath}` }, mail: address, sharedCredentials, close };
   } catch (error) { await close(); throw error; }
 }

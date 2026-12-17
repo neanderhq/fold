@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { after } from "next/server.js";
 import { authenticate, getSession, signOut } from "@/server/auth";
 import { HttpError, endpoint, json, readJson, requireOrigin } from "@/server/http";
@@ -6,6 +7,7 @@ import { recoveryRateStorage } from "@/server/recovery-rate-limit";
 import { isRecord } from "@/lib/form-schema";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const recoveryCompleted = channel("fold:recovery:completed");
 
 export function GET(request: Request) {
   return endpoint(async () => {
@@ -40,8 +42,14 @@ export function POST(request: Request) {
       const rate = await recoveryRateStorage.consume(`recovery-email:${email}`, { window: 15 * 60, max: 3 });
       if (!rate.allowed) throw new HttpError(429, "Too many requests. Try again later.");
       after(async () => {
+        let failed = false;
         try { await requestRecovery(email); }
-        catch { console.error("Fold managed recovery could not send"); }
+        catch {
+          failed = true;
+          console.error("Fold managed recovery could not send");
+        } finally {
+          if (recoveryCompleted.hasSubscribers) recoveryCompleted.publish({ failed });
+        }
       });
       return json({ status: true, message: RESET_CONFIRMATION });
     }

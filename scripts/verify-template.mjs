@@ -4,7 +4,7 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { promisify } from "node:util";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtemp, writeFile, readFile, rm, mkdir, copyFile } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, mkdir, copyFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -32,6 +32,8 @@ async function main() {
   const suffix = randomUUID().replaceAll("-", "").slice(0, 12);
   const name = "fold-check-" + suffix, directory = await mkdtemp(join(tmpdir(), "fold-check-"));
   const bundle = join(directory, "neander_environment");
+  const recoveryEvents = join(directory, "recovery-events");
+  const recoveryObserver = join(directory, "observe-recovery.cjs");
   const db = new pg.Client({ connectionString: databaseUrl });
   const newDatabases = [];
   let fixtures, browser, attached = false, connected = false, child;
@@ -52,22 +54,37 @@ async function main() {
     }
     throw new Error("Fold runtime did not become ready");
   }
-  async function start(url) {
+  async function start(url, bindings = {}) {
     const runtime = new URL(url);
     if (!local && process.platform === "darwin") runtime.hostname = "host.docker.internal";
     const environment = {
       ...(local ? fixtures.environment : fixtures.runtimeEnvironment),
-      DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret,
+      DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret, ...bindings,
     };
     if (local) {
+      const env = { ...process.env };
+      // Keep the standalone fixture isolated from the caller's managed bindings.
+      delete env.NEANDER_AUTH_CREDENTIAL_MODE;
+      delete env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+      delete env.GOOGLE_APPLICATION_CREDENTIALS;
       child = spawn(process.execPath, [".next/standalone/server.js"], {
-        stdio: "inherit", env: { ...process.env, ...environment, NODE_ENV: "production", PORT: origin.port, HOSTNAME: "127.0.0.1" },
+        stdio: "inherit", env: { ...env, ...environment, NODE_ENV: "production", PORT: origin.port, HOSTNAME: "127.0.0.1" },
       });
     } else {
       await writeFile(bundle, Object.entries(environment).map(([key, value]) => `${key}=${value}`).join("\n") + "\n", { mode: 0o644 });
       const networking = process.platform === "linux" ? ["--network", "host", "--env", `PORT=${origin.port}`] : ["--publish", `127.0.0.1:${origin.port}:8080`];
+      const mounts = [];
+      const shared = fixtures.sharedCredentials;
+      if (bindings.NODE_EXTRA_CA_CERTS) {
+        mounts.push("--mount", `type=bind,src=${shared.certificate},dst=/run/secrets/fold-test-ca.pem,readonly`,
+          "--mount", `type=bind,src=${shared.startingKeyFile},dst=/run/secrets/fold-test-starting-key,readonly`);
+      }
+      if (bindings.FOLD_RECOVERY_TEST_EVENTS) {
+        mounts.push("--mount", `type=bind,src=${recoveryObserver},dst=/run/secrets/fold-test-recovery.cjs,readonly`,
+          "--mount", `type=bind,src=${recoveryEvents},dst=${bindings.FOLD_RECOVERY_TEST_EVENTS}`);
+      }
       await exec("docker", ["run", "--detach", "--name", name, "--mount",
-        `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...networking, image], { timeout: 60000 });
+        `type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`, ...mounts, ...networking, image], { timeout: 60000 });
       attached = true;
     }
     await ready();
@@ -107,7 +124,7 @@ async function main() {
 
   try {
     await db.connect(); connected = true;
-    fixtures = await startNativeFixtures();
+    fixtures = await startNativeFixtures({ withSharedCredentials: !builderOnly });
     const migrate = resolve(".neander/migrate.mjs");
     if (builderOnly) {
       const builder = await temporaryDb("builder");
@@ -245,6 +262,48 @@ async function main() {
     await run(process.execPath, ["scripts/test-delivery-browser.cjs"], { env: mailEnv });
     await stop(); await start(databaseUrl);
     await run(process.execPath, ["scripts/test-delivery-browser.cjs", "--resume"], { env: mailEnv });
+
+    const { port, certificate, startingKeyFile } = fixtures.sharedCredentials;
+    const host = local ? "127.0.0.1" : new URL(fixtures.runtimeEnvironment.NEANDER_AUTH_ACCOUNT_LINK_URL).hostname;
+    const runtimeOrigin = `https://${host}:${port}`;
+    const shared = {
+      NEANDER_AUTH_CREDENTIAL_MODE: "app-pass",
+      NEANDER_AUTH_ACCOUNT_LINK_URL: runtimeOrigin + "/cloud/auth/account-link",
+      NEANDER_PUBLISHED_RUNTIME_URL: runtimeOrigin,
+      NEANDER_STARTING_KEY_FILE: local ? startingKeyFile : "/run/secrets/fold-test-starting-key",
+      NODE_EXTRA_CA_CERTS: local ? certificate : "/run/secrets/fold-test-ca.pem",
+    };
+    // The preload records only the outcome of each completed background task.
+    await writeFile(recoveryObserver, `
+      const { subscribe } = require("node:diagnostics_channel");
+      const { appendFileSync } = require("node:fs");
+      subscribe("fold:recovery:completed", ({ failed }) => {
+        appendFileSync(process.env.FOLD_RECOVERY_TEST_EVENTS, failed ? "failed\\n" : "completed\\n");
+      });
+    `, { mode: 0o644 });
+    for (const [scenario, bindings] of [
+      ["google-id-token", { NEANDER_AUTH_CREDENTIAL_MODE: "google-id-token" }],
+      ["app-pass", shared],
+      ["wrong-origin", { ...shared, NEANDER_PUBLISHED_RUNTIME_URL: "https://wrong.example.invalid" }],
+      ["invalid-mode", { NEANDER_AUTH_CREDENTIAL_MODE: "unsupported" }],
+      ["missing-key", { ...shared, NEANDER_STARTING_KEY_FILE: shared.NEANDER_STARTING_KEY_FILE + ".missing" }],
+    ]) {
+      await stop();
+      const observe = scenario === "app-pass" || scenario === "missing-key";
+      if (observe) {
+        await writeFile(recoveryEvents, "");
+        // The image runs as an unprivileged user with a different UID.
+        await chmod(recoveryEvents, 0o666);
+      }
+      await start(databaseUrl, observe ? {
+        ...bindings,
+        NODE_OPTIONS: `--require=${JSON.stringify(local ? recoveryObserver : "/run/secrets/fold-test-recovery.cjs")}`,
+        FOLD_RECOVERY_TEST_EVENTS: local ? recoveryEvents : "/run/secrets/fold-test-recovery-events",
+      } : bindings);
+      await run(process.execPath, ["scripts/test-managed-account.mjs", scenario], {
+        env: observe ? { ...env, FOLD_RECOVERY_TEST_EVENTS: recoveryEvents } : env,
+      });
+    }
     console.log("PASS: Fold production runtime, managed fixtures, empty first use, historical upgrade, separate seed and restart, and desktop/mobile suites");
   } finally {
     await browser?.close();
