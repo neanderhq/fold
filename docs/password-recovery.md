@@ -10,9 +10,11 @@ in again with the new password and sees their existing workspace. An expired,
 invalid or reused link asks the owner to request a new one. Address and request
 limits protect the recovery flow.
 
-Fold requests the reset code from the provisioned Neander account-link URL with
-an audience-bound token from its attached Google workload identity. Requests for
-new links are unavailable without the account-link and managed email bindings.
+Fold requests the reset code from the provisioned Neander account-link URL.
+In `app-pass` mode it uses the mounted starting key with the trusted HTTPS
+runtime origin. In `google-id-token` mode it uses an audience-bound Google
+workload token. Deployments with no mode keep their existing credential path.
+Requests for new links require the account-link and managed email bindings.
 An unconfirmed code issuance does not start a mail job. An unconfirmed mail
 submission can resume the same unexpired request. Identity Platform owns action
 expiry and redemption. Pre-port owners prove their existing credential on first

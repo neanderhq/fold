@@ -11,16 +11,30 @@ const unavailable = () => new Error("Managed password reset issuance is unavaila
 
 export function accountLinkEndpoint() {
   try {
+    const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+    if (mode !== undefined && mode !== "google-id-token" && mode !== "app-pass") return null;
     const url = new URL(process.env.NEANDER_AUTH_ACCOUNT_LINK_URL ?? "");
+    if (url.pathname !== accountLinkPath || url.username || url.password || url.search || url.hash) return null;
+    if (mode === "app-pass") {
+      const runtime = process.env.NEANDER_PUBLISHED_RUNTIME_URL;
+      return runtime && url.protocol === "https:" && url.href === runtime + accountLinkPath ? url : null;
+    }
     const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
     const localFixture = emulator && /^(127\.0\.0\.1|localhost|host\.docker\.internal):\d+$/.test(emulator) &&
       ["127.0.0.1", "localhost"].includes(new URL(resolveAuthBaseURL() ?? "https://invalid").hostname) &&
       url.protocol === "http:" && Boolean(url.port) &&
       ["127.0.0.1", "localhost", "host.docker.internal"].includes(url.hostname);
-    if ((url.protocol === "https:" || localFixture) && url.pathname === accountLinkPath &&
-        !url.username && !url.password && !url.search && !url.hash) return url;
+    if (url.protocol === "https:" || localFixture) return url;
   } catch { /* An invalid or missing binding cannot issue codes. */ }
   return null;
+}
+
+async function startingKeyAuthorization() {
+  const path = process.env.NEANDER_STARTING_KEY_FILE;
+  if (!path) throw unavailable();
+  const key = (await readFile(path, "utf8")).trim();
+  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw unavailable();
+  return `Bearer ${key}`;
 }
 
 async function createClient(audience: string) {
@@ -79,17 +93,18 @@ function workloadAuthorization(audience: string) {
 export async function requestResetCode(email: string) {
   try {
     const previewHelper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
-    if (previewHelper) {
+    const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+    if (mode === undefined && previewHelper) {
       const { requestPreviewAccountLink } = createRequire(previewHelper)(previewHelper) as {
         requestPreviewAccountLink(purpose: "verify" | "reset", email: string): Promise<string | null>;
       };
       const code = await requestPreviewAccountLink("reset", email);
-      if (code === null || resetCodePattern.test(code)) return code;
+      if (code === null || (typeof code === "string" && resetCodePattern.test(code))) return code;
       throw unavailable();
     }
     const url = accountLinkEndpoint();
     if (!url) throw unavailable();
-    const authorization = await workloadAuthorization(url.href);
+    const authorization = mode === "app-pass" ? await startingKeyAuthorization() : await workloadAuthorization(url.href);
     const response = await fetch(url, {
       method: "POST", headers: { authorization, "content-type": "application/json" },
       body: JSON.stringify({ purpose: "reset", email }), cache: "no-store", redirect: "error",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -19,11 +19,13 @@ const identity = manager.authForTenant(tenantId);
 const email = `manage-${randomUUID()}@example.invalid`;
 const password = "First fictional Fold password!";
 const changed = "Replacement fictional Fold password!";
+const scenario = process.argv[2] ?? "legacy";
+const addressPrefix = `2001:db8:${randomInt(65536).toString(16)}:${randomInt(65536).toString(16)}::`;
 let ip = 0;
 const client = (path, { body, cookie, from = origin, address } = {}) => fetch(origin + path, {
   method: body === undefined ? "GET" : "POST", headers: {
     ...(body === undefined ? {} : { "content-type": "application/json", origin: from }),
-    ...(cookie ? { cookie } : {}), "x-forwarded-for": address ?? `192.0.2.${++ip}`,
+    ...(cookie ? { cookie } : {}), "x-forwarded-for": address ?? addressPrefix + (++ip).toString(16),
   }, body: body === undefined ? undefined : JSON.stringify(body),
 });
 async function expect(path, options, status = 200) {
@@ -45,6 +47,7 @@ async function delivery() {
   throw new Error("No managed recovery message reached the fictional inbox.");
 }
 const linkRequests = () => fetch(mail + "/fixture/account-links").then(response => response.json());
+const credentialCalls = () => fetch(mail + "/fixture/account-link-credentials").then(response => response.json());
 async function linkMode(mode) {
   const result = await fetch(mail + "/fixture/account-link-mode", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }),
@@ -58,12 +61,31 @@ async function waitForLinkCount(expected) {
   }
   assert.fail("The built app did not issue the expected account-link request.");
 }
-try {
+async function verify() {
+  const before = await credentialCalls();
+  if (scenario === "wrong-origin" || scenario === "invalid-mode") {
+    await expect("/api/auth/request-password-reset", { body: { email } }, 503);
+    assert.deepEqual(await credentialCalls(), before);
+    return;
+  }
   const foreign = await manager.createTenant({ displayName: "Separate fixture tenant", emailSignInConfig: { enabled: true, passwordRequired: true } });
   await manager.authForTenant(foreign.tenantId).createUser({ email, password });
   await expect("/api/auth/sign-in/email", { body: { email, password } }, 401);
   const registration = await expect("/api/auth/sign-up/email", { body: { name: "Avery Lane", email, password } });
   const { user } = await registration.json();
+  const countMailJobs = async () => (await db.query(
+    "SELECT count(*)::int AS count FROM mail_jobs WHERE recipient=$1", [email],
+  )).rows[0].count;
+  if (scenario === "missing-key") {
+    const unknown = await (await expect("/api/auth/request-password-reset", { body: { email: "nobody@example.invalid" } })).json();
+    const known = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
+    assert.deepEqual(known, unknown);
+    // The route issues recovery asynchronously after returning the generic response.
+    await delay(1000);
+    assert.deepEqual(await credentialCalls(), before);
+    assert.equal(await countMailJobs(), 0);
+    return;
+  }
   await expect("/api/auth/sign-up/email", { body: { name: "Another name", email, password } }, 400);
   const original = registration.headers.getSetCookie()[0].split(";")[0], second = await signIn();
   assert.match(registration.headers.getSetCookie()[0], /HttpOnly/i);
@@ -76,11 +98,11 @@ try {
 
   await expect("/api/auth/request-password-reset", { from: "https://wrong.example", body: { email } }, 403);
   const unknown = await (await expect("/api/auth/request-password-reset", { body: { email: "nobody@example.invalid" } })).json();
-  await linkMode("unavailable");
+  await linkMode(scenario === "app-pass" ? "redirect" : "unavailable");
   const unissued = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
   assert.deepEqual(unissued, unknown);
   await waitForLinkCount(1);
-  assert.equal((await db.query("SELECT count(*)::int AS count FROM mail_jobs WHERE recipient=$1", [email])).rows[0].count, 0);
+  assert.equal(await countMailJobs(), 0);
   await linkMode("issue");
   const known = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
   assert.deepEqual(known, unknown, "Recovery always confirms generically.");
@@ -88,6 +110,17 @@ try {
   assert.deepEqual((await linkRequests()).filter(request => request.email === email), [
     { purpose: "reset", email }, { purpose: "reset", email },
   ]);
+  const after = await credentialCalls();
+  assert.equal(after.redirect, before.redirect, "An account-link redirect must never be followed");
+  if (scenario === "app-pass") {
+    assert.equal(after.appPass - before.appPass, 2);
+    assert.equal(after.metadata, before.metadata, "Shared mode must not mint a Google token");
+    assert.equal(after.google, before.google, "Shared mode must not make a legacy request");
+  } else {
+    assert.equal(after.google - before.google, 2);
+    assert.ok(after.metadata > before.metadata, "Google mode must mint an audience-bound token");
+    assert.equal(after.appPass, before.appPass);
+  }
   assert.equal((await linkRequests()).some(request => request.email === "nobody@example.invalid"), false);
   const link = new URL(message.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.origin, origin);
@@ -122,7 +155,12 @@ try {
   await expect("/api/me", { cookie: revocable }, 401);
   await expect("/api/auth/request-password-reset", { body: { email } });
   await expect("/api/auth/request-password-reset", { body: { email } }, 429);
-  console.log("FOLD_MANAGED_ACCOUNT_PASSED: native signup, tenant separation, hash-only sessions, audience-bound reset, generic failure, SES message, single use, revocation and persisted form");
+  const reset = scenario === "app-pass" ? "origin-bound reset" : "audience-bound reset";
+  console.log(`FOLD_MANAGED_ACCOUNT_PASSED: native signup, tenant separation, hash-only sessions, ${reset}, generic failure, SES message, single use, revocation and persisted form`);
+}
+try {
+  await verify();
+  console.log(`FOLD_ACCOUNT_LINK_CREDENTIAL_PASSED: ${scenario}`);
 } finally {
   await db.query('DELETE FROM "user" WHERE email = $1', [email]);
   await db.end();
