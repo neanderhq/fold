@@ -67,30 +67,64 @@ async function gallery(browser) {
   await mkdir('.neander/screenshots',{recursive:true});
   const page = await browser.newPage({baseURL:env.FOLD_APP_URL, viewport:{width:1440,height:960},
     locale:'en-US',timezoneId:'UTC',reducedMotion:'reduce'});
-  async function capture(name, target) {
+  async function capture(name, target, { keepFocus = false, settlePaint = false } = {}) {
     await target.first().waitFor();
     await page.mouse.move(1,1);
-    await page.evaluate(async()=>{await document.fonts.ready; document.activeElement?.blur();});
+    await page.evaluate(async ({ keepFocus, settlePaint }) => {
+      await document.fonts.ready;
+      if (!keepFocus) document.activeElement?.blur();
+      if (settlePaint) {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      }
+    }, { keepFocus, settlePaint });
     await page.screenshot({path:'.neander/screenshots/'+name+'.png',animations:'disabled',caret:'hide'});
   }
+  // The shell fetches the owner profile independently of the page content.
+  const owner = page.getByRole('button', { name: 'AM Account menu for Alex Morgan', exact: true });
   await page.goto('/');
   await page.getByLabel('Email',{exact:true}).fill('owner@fold.test');
   await page.getByLabel('Password',{exact:true}).fill(env.DEMO_PASSWORD);
   await page.getByRole('button',{name:'Log in',exact:true}).click();
-  await capture('cover',page.getByRole('heading',{name:'Customer feedback',exact:true}));
+  await owner.waitFor();
+  const activeForms = page.getByRole('tabpanel', { name: 'Active forms', exact: true });
+  for (const title of ['Project enquiry', 'Workshop registration', 'Customer feedback']) {
+    await activeForms.getByRole('heading', { name: title, exact: true }).waitFor();
+  }
+  // Let the full card grid paint after fonts load and focus leaves the sign-in flow.
+  await capture('cover', activeForms, { settlePaint: true });
   await page.getByRole('button',{name:'New form',exact:true}).click();
   await capture('start-form',page.getByRole('dialog',{name:'Start your next form'}));
   await page.goto('/forms/'+feedback);
-  await page.getByRole('tab',{name:'Settings',exact:true}).click();
-  await capture('appearance',page.getByRole('button',{name:'Meadow',exact:true}));
+  // Activate without hovering the tab. Wait for its icon's final paint after blur.
+  const settingsTab = page.getByRole('tab', { name: 'Settings', exact: true });
+  await settingsTab.press('Enter');
+  await owner.waitFor();
+  const settings = page.getByRole('tabpanel', { name: 'Settings', exact: true });
+  await settings.getByRole('button', { name: 'Classic', exact: true, pressed: true }).waitFor();
+  await page.getByRole('region', { name: 'Draft preview', exact: true })
+    .getByRole('heading', { name: 'Customer feedback', exact: true }).waitFor();
+  await settingsTab.evaluate(async tab => {
+    tab.blur();
+    await Promise.all(tab.getAnimations({ subtree: true }).map(animation => animation.finished));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  await capture('appearance', settings.getByRole('button', { name: 'Meadow', exact: true }));
   await page.goto('/forms/'+feedback+'/responses');
+  await owner.waitFor();
+  await page.getByRole('navigation', { name: 'Breadcrumb', exact: true })
+    .getByRole('link', { name: 'Customer feedback', exact: true }).waitFor();
   await capture('responses',page.getByText('3 responses',{exact:true}));
   await page.getByRole('tab',{name:'Summary',exact:true}).click();
   await capture('summary',page.getByRole('region',{name:'Answer summaries'}).getByText('Clarity',{exact:true}));
   await page.goto('/f/'+registration);
-  const workshop = page.getByRole('combobox');
-  await capture('registration',workshop);
-  await workshop.click();
-  await page.getByRole('option',{name:'Prototyping',exact:true}).click();
-  await capture('conditional-follow-up',page.getByText('What would you like to prototype?',{exact:false}));
+  const workshop = page.getByRole('combobox', { name: 'Workshop', exact: true });
+  const followUp = page.getByRole('textbox', { name: /^What would you like to prototype\?/ });
+  await capture('registration', workshop);
+  assert.equal(await followUp.count(), 0, 'The follow-up starts hidden');
+  // Use the keyboard so the closed select has a consistent visible focus ring.
+  await workshop.press('Enter');
+  await page.getByRole('option', { name: 'Prototyping', exact: true }).press('Enter');
+  await page.getByRole('listbox', { includeHidden: true }).waitFor({ state: 'detached' });
+  await workshop.filter({ hasText: 'Prototyping' }).and(page.locator(':focus-visible')).waitFor();
+  await capture('conditional-follow-up', followUp, { keepFocus: true });
 }
