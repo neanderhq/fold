@@ -90,6 +90,7 @@ async function gallery(browser) {
   await page.goto('/f/'+registration);
   const workshop = page.getByRole('combobox');
   await capture('registration',workshop);
-  await workshop.selectOption({label:'Prototyping'});
+  await workshop.click();
+  await page.getByRole('option',{name:'Prototyping',exact:true}).click();
   await capture('conditional-follow-up',page.getByText('What would you like to prototype?',{exact:false}));
 }
