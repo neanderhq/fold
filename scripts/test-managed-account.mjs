@@ -17,6 +17,7 @@ const fixture = initializeApp({ projectId }, "fold-account-test");
 const manager = getAuth(fixture).tenantManager();
 const identity = manager.authForTenant(tenantId);
 const email = `manage-${randomUUID()}@example.invalid`;
+const unknownEmail = `unknown-${randomUUID()}@example.invalid`;
 const password = "First fictional Fold password!";
 const changed = "Replacement fictional Fold password!";
 const scenario = process.argv[2] ?? "legacy";
@@ -77,7 +78,7 @@ async function verify() {
     "SELECT count(*)::int AS count FROM mail_jobs WHERE recipient=$1", [email],
   )).rows[0].count;
   if (scenario === "missing-key") {
-    const unknown = await (await expect("/api/auth/request-password-reset", { body: { email: "nobody@example.invalid" } })).json();
+    const unknown = await (await expect("/api/auth/request-password-reset", { body: { email: unknownEmail } })).json();
     const known = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
     assert.deepEqual(known, unknown);
     // The route issues recovery asynchronously after returning the generic response.
@@ -97,7 +98,7 @@ async function verify() {
   const form = await (await expect("/api/forms", { body: {}, cookie: original }, 201)).json();
 
   await expect("/api/auth/request-password-reset", { from: "https://wrong.example", body: { email } }, 403);
-  const unknown = await (await expect("/api/auth/request-password-reset", { body: { email: "nobody@example.invalid" } })).json();
+  const unknown = await (await expect("/api/auth/request-password-reset", { body: { email: unknownEmail } })).json();
   await linkMode(scenario === "app-pass" ? "redirect" : "unavailable");
   const unissued = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
   assert.deepEqual(unissued, unknown);
@@ -121,7 +122,7 @@ async function verify() {
     assert.ok(after.metadata > before.metadata, "Google mode must mint an audience-bound token");
     assert.equal(after.appPass, before.appPass);
   }
-  assert.equal((await linkRequests()).some(request => request.email === "nobody@example.invalid"), false);
+  assert.equal((await linkRequests()).some(request => request.email === unknownEmail), false);
   const link = new URL(message.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.origin, origin);
   assert.ok(message.html.includes(link.href));
