@@ -77,7 +77,7 @@ async function gallery(browser) {
     await page.screenshot({path:'.neander/screenshots/'+name+'.png',animations:'disabled',caret:'hide'});
   }
   // The shell fetches the owner profile independently of the page content.
-  const owner = page.getByRole('button', { name: 'Account menu for Alex Morgan', exact: true });
+  const owner = page.getByRole('button', { name: 'AM Account menu for Alex Morgan', exact: true });
   await page.goto('/');
   await page.getByLabel('Email',{exact:true}).fill('owner@fold.test');
   await page.getByLabel('Password',{exact:true}).fill(env.DEMO_PASSWORD);
