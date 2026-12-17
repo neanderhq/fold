@@ -87,12 +87,19 @@ async function gallery(browser) {
   await page.getByRole('button',{name:'New form',exact:true}).click();
   await capture('start-form',page.getByRole('dialog',{name:'Start your next form'}));
   await page.goto('/forms/'+feedback);
-  await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+  // Activate without hovering the tab. Wait for its icon's final paint after blur.
+  const settingsTab = page.getByRole('tab', { name: 'Settings', exact: true });
+  await settingsTab.press('Enter');
   await owner.waitFor();
   const settings = page.getByRole('tabpanel', { name: 'Settings', exact: true });
   await settings.getByRole('button', { name: 'Classic', exact: true, pressed: true }).waitFor();
   await page.getByRole('region', { name: 'Draft preview', exact: true })
     .getByRole('heading', { name: 'Customer feedback', exact: true }).waitFor();
+  await settingsTab.evaluate(async tab => {
+    tab.blur();
+    await Promise.all(tab.getAnimations({ subtree: true }).map(animation => animation.finished));
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   await capture('appearance', settings.getByRole('button', { name: 'Meadow', exact: true }));
   await page.goto('/forms/'+feedback+'/responses');
   await owner.waitFor();
