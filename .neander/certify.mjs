@@ -67,6 +67,12 @@ try {
     await checkDashboard(origin.origin, cookie, title);
   }
 
+  const revisedTitle = title + ' revised';
+  await app(path + '/rename', 200, 'POST', { title: revisedTitle });
+  assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
+  await app(path + '/publish', 200, 'POST', {});
+  assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, revisedTitle, 'The owner can republish');
+
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });
   const deadline = Date.now() + 150_000;
