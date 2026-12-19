@@ -7,11 +7,11 @@ import { identityRequest, tenantAuth } from "./managed-identity";
 import { mailConfigured } from "./managed-email";
 import { advanceMail, queueMail, recentRecoveryMail } from "./mail-jobs";
 import { session, user } from "./schema";
-import { accountLinkEndpoint, requestResetCode, resetCodePattern } from "./account-links";
+import { canRequestResetCode, requestResetCode, resetCodePattern } from "./account-links";
 
 export const RESET_CONFIRMATION = "If an account exists for that email, a reset link will be sent.";
 export const recoveryConfiguration = (action: "request" | "redeem" = "request") => ({
-  enabled: mailConfigured() && (action === "redeem" || Boolean(accountLinkEndpoint())),
+  enabled: mailConfigured() && (action === "redeem" || canRequestResetCode()),
 });
 
 export function resetEmail(url: string) {

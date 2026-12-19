@@ -39,11 +39,12 @@ See `.github/workflows/check.yml` for executable setup.
 Existing builder/foundation/recovery tests remain under `scripts/`. They use
 fictional owners or isolated database schemas and clean up only their own records.
 The recovery suite uses real native emulator action codes and a loopback managed email inbox. It never sends real email.
-The built-app fixture checks the Google reset request's bearer audience and
-the shared-mode request's starting key and HTTPS origin. It uses OpenSSL to
-generate a disposable certificate for the shared-mode cases. Both modes ask
-the Auth emulator to issue a redeemable tenant code. Hosted credentials, code
-issuance and delivery are verified separately.
+The built-app fixture checks the published account-link request's starting key
+and HTTPS origin and loads a mounted Preview helper with no published endpoint.
+Both paths ask the Auth emulator to issue a redeemable tenant code. The suite
+also checks that invalid published bindings and unavailable adapters never
+fall back to another credential. Hosted credentials, code issuance and delivery
+are verified separately.
 Browser screenshots/reports belong in ignored `.cache/` unless deliberately
 reviewed, sanitized and committed as the template gallery.
 

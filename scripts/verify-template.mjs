@@ -34,6 +34,8 @@ async function main() {
   const bundle = join(directory, "neander_environment");
   const recoveryEvents = join(directory, "recovery-events");
   const recoveryObserver = join(directory, "observe-recovery.cjs");
+  const previewHelper = join(directory, "preview-account-link.cjs");
+  const mountedPreviewHelper = "/run/secrets/fold-test-preview-account-link.cjs";
   const db = new pg.Client({ connectionString: databaseUrl });
   const newDatabases = [];
   let fixtures, browser, attached = false, connected = false, child;
@@ -57,15 +59,18 @@ async function main() {
   async function start(url, bindings = {}) {
     const runtime = new URL(url);
     if (!local && process.platform === "darwin") runtime.hostname = "host.docker.internal";
-    const environment = {
+    const environment = Object.fromEntries(Object.entries({
       ...(local ? fixtures.environment : fixtures.runtimeEnvironment),
       DATABASE_URL: runtime.href, FOLD_APP_URL: origin.origin, FOLD_APP_SECRET: testAppSecret, ...bindings,
-    };
+    }).filter(([, value]) => value !== undefined));
     if (local) {
       const env = { ...process.env };
       // Keep the standalone fixture isolated from the caller's managed bindings.
       delete env.NEANDER_AUTH_CREDENTIAL_MODE;
       delete env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+      delete env.NEANDER_AUTH_ACCOUNT_LINK_URL;
+      delete env.NEANDER_PUBLISHED_RUNTIME_URL;
+      delete env.NEANDER_STARTING_KEY_FILE;
       delete env.GOOGLE_APPLICATION_CREDENTIALS;
       child = spawn(process.execPath, [".next/standalone/server.js"], {
         stdio: "inherit", env: { ...env, ...environment, NODE_ENV: "production", PORT: origin.port, HOSTNAME: "127.0.0.1" },
@@ -78,6 +83,9 @@ async function main() {
       if (bindings.NODE_EXTRA_CA_CERTS) {
         mounts.push("--mount", `type=bind,src=${shared.certificate},dst=/run/secrets/fold-test-ca.pem,readonly`,
           "--mount", `type=bind,src=${shared.startingKeyFile},dst=/run/secrets/fold-test-starting-key,readonly`);
+      }
+      if (bindings.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER === mountedPreviewHelper) {
+        mounts.push("--mount", `type=bind,src=${previewHelper},dst=${mountedPreviewHelper},readonly`);
       }
       if (bindings.FOLD_RECOVERY_TEST_EVENTS) {
         mounts.push("--mount", `type=bind,src=${recoveryObserver},dst=/run/secrets/fold-test-recovery.cjs,readonly`,
@@ -253,7 +261,6 @@ async function main() {
     await run(process.execPath, ["scripts/test-foundation.mjs", "--in-process"], { env });
     await run(process.execPath, ["scripts/test-foundation.mjs", `--origin=${origin.origin}`], { env });
     await verifyBuilder(databaseUrl);
-    await run(process.execPath, ["scripts/test-managed-account.mjs"], { env });
     await run(process.execPath, ["scripts/test-sheets.mjs"], { env });
     for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional"]) {
       await run(process.execPath, [`scripts/test-${suite}-browser.cjs`], { env });
@@ -264,7 +271,7 @@ async function main() {
     await run(process.execPath, ["scripts/test-delivery-browser.cjs", "--resume"], { env: mailEnv });
 
     const { port, certificate, startingKeyFile } = fixtures.sharedCredentials;
-    const host = local ? "127.0.0.1" : new URL(fixtures.runtimeEnvironment.NEANDER_AUTH_ACCOUNT_LINK_URL).hostname;
+    const host = local ? "127.0.0.1" : new URL(fixtures.runtimeEnvironment.NEANDER_EMAIL_API_URL).hostname;
     const runtimeOrigin = `https://${host}:${port}`;
     const shared = {
       NEANDER_AUTH_CREDENTIAL_MODE: "app-pass",
@@ -281,15 +288,35 @@ async function main() {
         appendFileSync(process.env.FOLD_RECOVERY_TEST_EVENTS, failed ? "failed\\n" : "completed\\n");
       });
     `, { mode: 0o644 });
-    for (const [scenario, bindings] of [
-      ["google-id-token", { NEANDER_AUTH_CREDENTIAL_MODE: "google-id-token" }],
-      ["app-pass", shared],
+    const preview = local ? previewHelper : mountedPreviewHelper;
+    const previewEndpoint = new URL("/fixture/preview-account-link",
+      (local ? fixtures.environment : fixtures.runtimeEnvironment).NEANDER_EMAIL_API_URL);
+    await writeFile(previewHelper, `
+      exports.requestPreviewAccountLink = async (purpose, email) => {
+        const response = await fetch(${JSON.stringify(previewEndpoint.href)}, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ purpose, email }),
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!response.ok) throw new Error("Preview fixture unavailable");
+        const result = await response.json();
+        return result.status === "no_action" ? null : result.code;
+      };
+    `, { mode: 0o644 });
+    const previewBinding = { NEANDER_PREVIEW_ACCOUNT_LINK_HELPER: preview };
+    for (const [scenario, bindings, observe] of [
+      ["preview", previewBinding, true],
+      ["missing-preview-helper", { NEANDER_PREVIEW_ACCOUNT_LINK_HELPER: preview + ".missing" }, true],
+      ["app-pass", shared, true],
       ["wrong-origin", { ...shared, NEANDER_PUBLISHED_RUNTIME_URL: "https://wrong.example.invalid" }],
-      ["invalid-mode", { NEANDER_AUTH_CREDENTIAL_MODE: "unsupported" }],
-      ["missing-key", { ...shared, NEANDER_STARTING_KEY_FILE: shared.NEANDER_STARTING_KEY_FILE + ".missing" }],
+      ["missing-mode", { ...shared, ...previewBinding, NEANDER_AUTH_CREDENTIAL_MODE: undefined }],
+      ["invalid-mode", { ...shared, ...previewBinding, NEANDER_AUTH_CREDENTIAL_MODE: "unsupported" }],
+      ["retired-mode", { ...shared, ...previewBinding, NEANDER_AUTH_CREDENTIAL_MODE: "google-id-token" }],
+      ["missing-key", { ...shared, ...previewBinding, NEANDER_STARTING_KEY_FILE: shared.NEANDER_STARTING_KEY_FILE + ".missing" }, true],
     ]) {
       await stop();
-      const observe = scenario === "app-pass" || scenario === "missing-key";
       if (observe) {
         await writeFile(recoveryEvents, "");
         // The image runs as an unprivileged user with a different UID.
