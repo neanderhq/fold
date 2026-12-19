@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const origin = 'https://fold.example.invalid';
+const inbox = 'owner@example.invalid';
+const token = 'fictional-reset-code';
+const oldCookie = 'session=original';
+const newCookie = 'session=replacement';
+const resetUrl = origin + '/reset-password#token=' + token;
+const receipt = 'receipt.json';
+const subject = 'Reset your Fold password';
+
+async function runProbe(t, { htmlOnly = false, failFirstSignIn = false, lateDelivery = false } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'fold-certify-'));
+  const result = join(directory, receipt);
+  const originalArgument = process.argv[2];
+  const env = {
+    NEANDER_CERTIFICATION_ORIGIN: origin,
+    NEANDER_CERTIFICATION_INBOX: inbox,
+    NEANDER_CERTIFICATION_MAIL_TOKEN: 'fictional-mailbox-credential',
+    NEANDER_CERTIFICATION_BROWSER_PROFILE: undefined,
+  };
+  const previous = Object.keys(env).map(key => [key, process.env[key]]);
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  process.argv[2] = result;
+  t.after(async () => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    if (originalArgument === undefined) process.argv.splice(2);
+    else process.argv[2] = originalArgument;
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const calls = [];
+  const messages = [];
+  let title;
+  let published;
+  let initialPassword;
+  let replacementPassword;
+  let requested = false;
+  let signIns = 0;
+  const json = (payload = {}, status = 200) => Response.json(payload, { status });
+  const session = cookie => Response.json({ user: { id: 'owner' } }, { headers: { 'Set-Cookie': cookie } });
+
+  t.mock.method(globalThis, 'fetch', async (url, { method, headers, body, redirect }) => {
+    const { pathname } = url;
+    assert.equal(redirect, 'error');
+    if (url.origin === 'https://api.mail.tm') {
+      assert.ok(headers.Authorization === 'Bearer ' + env.NEANDER_CERTIFICATION_MAIL_TOKEN);
+      assert.ok(!headers.Cookie);
+      if (pathname === '/messages') {
+        const ids = requested ? ['old', 'wrong-recipient', 'wrong-origin', 'wrong-path', 'fresh'] : ['old'];
+        return json({ 'hydra:member': ids.map(id => ({ id, subject })) });
+      }
+      const id = pathname.split('/').at(-1);
+      messages.push(id);
+      const links = {
+        'wrong-recipient': resetUrl,
+        'wrong-origin': 'https://outside.example.invalid/?next=' + resetUrl,
+        'wrong-path': origin + '/reset-password/other#token=' + token,
+        fresh: resetUrl,
+      };
+      if (lateDelivery && id === 'fresh') t.mock.method(Date, 'now', () => Number.MAX_SAFE_INTEGER);
+      return json({
+        id,
+        to: [{ address: id === 'wrong-recipient' ? 'other@example.invalid' : inbox }],
+        ...(htmlOnly ? { html: [`<a href="${links[id]}">Reset password</a>`] } : { text: links[id] }),
+      });
+    }
+
+    assert.ok(url.origin === origin && !url.search && !url.hash);
+    assert.ok(!headers.Authorization);
+    const action = method + ' ' + pathname;
+    calls.push(action);
+    const data = body ? JSON.parse(body) : {};
+    switch (action) {
+      case 'GET /ready':
+        return new Response('');
+      case 'GET /api/forms':
+        return json({}, 401);
+      case 'POST /api/auth/sign-up/email':
+        assert.ok(data.email === inbox && !headers.Cookie);
+        initialPassword = data.password;
+        return session(oldCookie);
+      case 'GET /api/auth/get-session':
+        if (replacementPassword && headers.Cookie === oldCookie) return json(null);
+        assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
+        return json({ user: { id: 'owner' } });
+      case 'POST /api/forms':
+        assert.ok(headers.Cookie === oldCookie);
+        return json({ id: 'form' }, 201);
+      case 'POST /api/forms/form/rename':
+        title = data.title;
+        return json();
+      case 'POST /api/forms/form/publish':
+        published = title;
+        return json();
+      case 'GET /api/public/forms/form':
+        return json({ title: published });
+      case 'GET /api/forms/form':
+        assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
+        return json({ id: 'form', draft: { title }, isPublished: true });
+      case 'POST /api/auth/request-password-reset':
+        assert.ok(data.email === inbox);
+        requested = true;
+        return json();
+      case 'POST /api/auth/reset-password':
+        assert.ok(!headers.Cookie && data.token === token);
+        assert.ok(data.newPassword.length >= 10 && data.newPassword !== initialPassword);
+        replacementPassword = data.newPassword;
+        return json({ status: true });
+      case 'POST /api/auth/sign-in/email':
+        assert.ok(!headers.Cookie && data.email === inbox && data.password === replacementPassword);
+        signIns += 1;
+        return failFirstSignIn && signIns === 1 ? json({}, 503) : session(newCookie);
+      case 'POST /api/forms/form/archive':
+      case 'POST /api/auth/sign-out':
+        assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
+        return json();
+      default:
+        assert.fail('Unexpected certification request');
+    }
+  });
+
+  const probe = import(`../.neander/certify.mjs?${encodeURIComponent(t.name)}`);
+  return { probe, result, calls, messages };
+}
+
+for (const htmlOnly of [false, true]) {
+  test(`certifies reset and existing owner access from ${htmlOnly ? 'HTML' : 'plain text'} mail`, async t => {
+    const { probe, result, calls, messages } = await runProbe(t, { htmlOnly });
+    await probe;
+    assert.deepEqual(messages, ['wrong-recipient', 'wrong-origin', 'wrong-path', 'fresh']);
+    assert.deepEqual(calls.slice(-6), [
+      'POST /api/auth/reset-password', 'POST /api/auth/sign-in/email', 'GET /api/auth/get-session',
+      'GET /api/forms/form', 'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
+    ]);
+    assert.deepEqual(JSON.parse(await readFile(result, 'utf8')), {
+      auth: { status: 'passed', reference: 'user:owner' },
+      database: { status: 'passed', reference: 'form:form' },
+      email: { status: 'passed', reference: 'message:fresh' },
+    });
+  });
+}
+
+test('archives and signs out after a replacement sign-in failure without certifying the run', async t => {
+  const { probe, result, calls } = await runProbe(t, { failFirstSignIn: true });
+  await assert.rejects(probe, /POST \/api\/auth\/sign-in\/email/);
+  await assert.rejects(readFile(result), { code: 'ENOENT' });
+  assert.deepEqual(calls.slice(-5), [
+    'POST /api/auth/sign-in/email', 'GET /api/auth/get-session', 'POST /api/auth/sign-in/email',
+    'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
+  ]);
+});
+
+test('rejects a reset message fetched after the delivery deadline and cleans up', async t => {
+  const { probe, result, calls } = await runProbe(t, { lateDelivery: true });
+  await assert.rejects(probe, /Fold delivers a password reset email for this deployment/);
+  await assert.rejects(readFile(result), { code: 'ENOENT' });
+  assert.deepEqual(calls.slice(-3), [
+    'POST /api/auth/request-password-reset', 'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
+  ]);
+});
