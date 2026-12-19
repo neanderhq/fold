@@ -11,9 +11,9 @@ const mailToken = process.env.NEANDER_CERTIFICATION_MAIL_TOKEN;
 assert.ok(inbox && mailToken, 'Require the disposable staging inbox');
 
 let cookie;
-async function app(path, expected = 200, method = 'GET', body) {
+async function app(path, expected = 200, method = 'GET', body, sessionCookie = cookie) {
   const headers = { Origin: origin.origin };
-  if (cookie) headers.Cookie = cookie;
+  if (sessionCookie) headers.Cookie = sessionCookie;
   if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch(new URL(path, origin), {
     method, headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(20_000),
@@ -22,12 +22,45 @@ async function app(path, expected = 200, method = 'GET', body) {
   return response;
 }
 
-async function mailbox(path) {
+async function mailbox(path, deadline = Infinity) {
   const response = await fetch(new URL(path, 'https://api.mail.tm'), {
-    headers: { Authorization: `Bearer ${mailToken}` }, redirect: 'error', signal: AbortSignal.timeout(15_000),
+    headers: { Authorization: `Bearer ${mailToken}` }, redirect: 'error',
+    signal: AbortSignal.timeout(Math.min(15_000, Math.max(1, deadline - Date.now()))),
   });
   assert.equal(response.status, 200, 'Read the disposable mailbox');
   return response.json();
+}
+
+function resetToken(message) {
+  if (!message.to.some(item => item.address === inbox)) return;
+  const textLinks = message.text?.match(/https:\/\/[^\s<>"]+/gi) ?? [];
+  const htmlLinks = (message.html ?? []).flatMap(html =>
+    Array.from(html.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi), match => match[2].replaceAll('&amp;', '&')));
+  for (const link of [...textLinks, ...htmlLinks]) {
+    if (!URL.canParse(link)) continue;
+    const url = new URL(link);
+    if (url.origin !== origin.origin || url.pathname !== '/reset-password' ||
+      url.username || url.password || url.search) continue;
+    const tokens = new URLSearchParams(url.hash.slice(1)).getAll('token');
+    if (tokens.length === 1 && /^[A-Za-z0-9_-]{10,512}$/.test(tokens[0])) return tokens[0];
+  }
+}
+
+function sessionCookie(response) {
+  return response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
+}
+
+async function signInOwner(password, ownerId, originalCookie) {
+  const response = await app('/api/auth/sign-in/email', 200, 'POST', { email: inbox, password }, null);
+  const freshCookie = sessionCookie(response);
+  assert.ok(freshCookie, 'Replacement password sign-in establishes a session');
+  assert.ok(freshCookie !== originalCookie, 'Replacement password sign-in creates a fresh session');
+  assert.ok((await getSession(freshCookie))?.user?.id === ownerId, 'The fresh session belongs to the original owner');
+  return freshCookie;
+}
+
+async function getSession(sessionCookie) {
+  return (await app('/api/auth/get-session', 200, 'GET', undefined, sessionCookie)).json();
 }
 
 const ready = await app('/ready');
@@ -40,13 +73,16 @@ const account = await app('/api/auth/sign-up/email', 200, 'POST', {
 });
 const { user } = await account.json();
 assert.ok(user?.id);
-cookie = account.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
+const originalCookie = sessionCookie(account);
+cookie = originalCookie;
 assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
 let emailId;
+let replacementPassword;
+let journeyPassed = false;
 try {
-  const session = await (await app('/api/auth/get-session')).json();
+  const session = await getSession();
   assert.equal(session?.user?.id, user.id);
 
   const form = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
@@ -76,25 +112,47 @@ try {
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });
   const deadline = Date.now() + 150_000;
+  let token;
   while (!emailId && Date.now() < deadline) {
-    for (const summary of (await mailbox('/messages'))['hydra:member']) {
+    for (const summary of (await mailbox('/messages', deadline))['hydra:member']) {
+      if (Date.now() >= deadline) break;
       if (existing.has(summary.id) || !/password/i.test(summary.subject)) continue;
-      const message = await mailbox('/messages/' + encodeURIComponent(summary.id));
-      const content = [message.text, ...(message.html || [])].join('\n');
-      if (content.includes(origin.origin + '/reset-password') && message.to.some(item => item.address === inbox)) {
+      const message = await mailbox('/messages/' + encodeURIComponent(summary.id), deadline);
+      token = resetToken(message);
+      if (token && Date.now() < deadline) {
         emailId = message.id;
         break;
       }
       existing.add(summary.id);
     }
-    if (!emailId) await pause(3_000);
+    if (!emailId && Date.now() < deadline) await pause(Math.min(3_000, deadline - Date.now()));
   }
   assert.ok(emailId, 'Fold delivers a password reset email for this deployment');
+
+  replacementPassword = `Fold-${randomUUID()}`;
+  const reset = await app('/api/auth/reset-password', 200, 'POST', { token, newPassword: replacementPassword }, null);
+  assert.ok((await reset.json()).status === true, 'Fold confirms password reset');
+  cookie = await signInOwner(replacementPassword, user.id, originalCookie);
+  const recoveredForm = await (await app(path)).json();
+  assert.ok(recoveredForm.id === formId && recoveredForm.draft.title === revisedTitle,
+    'The original owner can still access the same saved form');
+  journeyPassed = true;
 } finally {
   try {
-    if (formId) await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
-  } finally {
-    await app('/api/auth/sign-out', 200, 'POST', {});
+    try {
+      if (formId) {
+        // A reset can revoke the original session even if the probe fails before sign-in.
+        if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
+          cookie = await signInOwner(replacementPassword, user.id, originalCookie);
+        }
+        await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+      }
+    } finally {
+      await app('/api/auth/sign-out', 200, 'POST', {});
+    }
+  } catch (error) {
+    if (journeyPassed) throw error;
+    console.error('Fold certification cleanup also failed');
   }
 }
 
