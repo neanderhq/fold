@@ -35,7 +35,7 @@ function resetToken(message) {
   if (!message.to.some(item => item.address === inbox)) return;
   const textLinks = message.text?.match(/https:\/\/[^\s<>"]+/gi) ?? [];
   const htmlLinks = (message.html ?? []).flatMap(html =>
-    Array.from(html.matchAll(/\bhref\s*=\s*(["'])(.*?)\1/gi), match => match[2].replaceAll('&amp;', '&')));
+    Array.from(html.matchAll(/<a\b[^>]*?\shref\s*=\s*(["'])(.*?)\1/gi), match => match[2].replaceAll('&amp;', '&')));
   for (const link of [...textLinks, ...htmlLinks]) {
     if (!URL.canParse(link)) continue;
     const url = new URL(link);

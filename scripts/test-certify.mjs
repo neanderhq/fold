@@ -13,7 +13,9 @@ const resetUrl = origin + '/reset-password#token=' + token;
 const receipt = 'receipt.json';
 const subject = 'Reset your Fold password';
 
-async function runProbe(t, { htmlOnly = false, failFirstSignIn = false, lateDelivery = false } = {}) {
+async function runProbe(t, {
+  htmlOnly = false, failFirstSignIn = false, lateDelivery = false, recoveredOwner = 'owner', recoveredForm = 'form',
+} = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'fold-certify-'));
   const result = join(directory, receipt);
   const originalArgument = process.argv[2];
@@ -47,6 +49,9 @@ async function runProbe(t, { htmlOnly = false, failFirstSignIn = false, lateDeli
   let replacementPassword;
   let requested = false;
   let signIns = 0;
+  const resetRequestedAt = Date.now();
+  let now = resetRequestedAt;
+  if (lateDelivery) t.mock.method(Date, 'now', () => now);
   const json = (payload = {}, status = 200) => Response.json(payload, { status });
   const session = cookie => Response.json({ user: { id: 'owner' } }, { headers: { 'Set-Cookie': cookie } });
 
@@ -68,7 +73,7 @@ async function runProbe(t, { htmlOnly = false, failFirstSignIn = false, lateDeli
         'wrong-path': origin + '/reset-password/other#token=' + token,
         fresh: resetUrl,
       };
-      if (lateDelivery && id === 'fresh') t.mock.method(Date, 'now', () => Number.MAX_SAFE_INTEGER);
+      if (lateDelivery && id === 'fresh') now = resetRequestedAt + 150_001;
       return json({
         id,
         to: [{ address: id === 'wrong-recipient' ? 'other@example.invalid' : inbox }],
@@ -93,7 +98,7 @@ async function runProbe(t, { htmlOnly = false, failFirstSignIn = false, lateDeli
       case 'GET /api/auth/get-session':
         if (replacementPassword && headers.Cookie === oldCookie) return json(null);
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
-        return json({ user: { id: 'owner' } });
+        return json({ user: { id: replacementPassword ? recoveredOwner : 'owner' } });
       case 'POST /api/forms':
         assert.ok(headers.Cookie === oldCookie);
         return json({ id: 'form' }, 201);
@@ -107,7 +112,7 @@ async function runProbe(t, { htmlOnly = false, failFirstSignIn = false, lateDeli
         return json({ title: published });
       case 'GET /api/forms/form':
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
-        return json({ id: 'form', draft: { title }, isPublished: true });
+        return json({ id: replacementPassword ? recoveredForm : 'form', draft: { title }, isPublished: true });
       case 'POST /api/auth/request-password-reset':
         assert.ok(data.email === inbox);
         requested = true;
@@ -167,5 +172,23 @@ test('rejects a reset message fetched after the delivery deadline and cleans up'
   await assert.rejects(readFile(result), { code: 'ENOENT' });
   assert.deepEqual(calls.slice(-3), [
     'POST /api/auth/request-password-reset', 'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
+  ]);
+});
+
+test('rejects a replacement session that belongs to a different owner', async t => {
+  const { probe, result, calls } = await runProbe(t, { recoveredOwner: 'other-owner' });
+  await assert.rejects(probe, /The fresh session belongs to the original owner/);
+  await assert.rejects(readFile(result), { code: 'ENOENT' });
+  assert.deepEqual(calls.slice(-3), [
+    'GET /api/auth/get-session', 'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
+  ]);
+});
+
+test('rejects a different saved form even when sign-in returns the original owner', async t => {
+  const { probe, result, calls } = await runProbe(t, { recoveredForm: 'other-form' });
+  await assert.rejects(probe, /The original owner can still access the same saved form/);
+  await assert.rejects(readFile(result), { code: 'ENOENT' });
+  assert.deepEqual(calls.slice(-3), [
+    'GET /api/forms/form', 'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
   ]);
 });
