@@ -76,7 +76,7 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
     const accountRequests = [];
     const accountLinkPath = "/cloud/auth/account-link";
     const startingKey = withSharedCredentials ? randomBytes(32).toString("base64url") : null;
-    const credentialCalls = { metadata: 0, google: 0, appPass: 0, redirect: 0 };
+    const credentialCalls = { metadata: 0, preview: 0, appPass: 0, redirect: 0, unexpected: 0 };
     let mode = "ok";
     let linkMode = "issue";
     const write = (response, status, data) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(data));
@@ -86,13 +86,9 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
       if (request.url === "/fixture/account-links") return write(response, 200, accountRequests);
       if (request.url === "/fixture/account-link-credentials") return write(response, 200, credentialCalls);
       const url = new URL(request.url, "http://127.0.0.1");
-      const audience = "http://" + request.headers.host + accountLinkPath;
-      if (url.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
+      if (url.pathname.startsWith("/computeMetadata/")) {
         credentialCalls.metadata++;
-        assert.equal(request.headers["metadata-flavor"], "Google");
-        assert.equal(url.searchParams.get("audience"), audience);
-        const claims = Buffer.from(JSON.stringify({ aud: audience, exp: Math.floor(Date.now() / 1000) + 3600, sub: "123456" })).toString("base64url");
-        return response.writeHead(200, { "metadata-flavor": "Google" }).end("fold-fixture." + claims + ".signature");
+        return write(response, 500, {});
       }
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
@@ -106,15 +102,17 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
         credentialCalls.redirect++;
         return write(response, 500, {});
       }
-      if (url.pathname === accountLinkPath && request.method === "POST") {
-        if (request.socket.encrypted) {
+      const preview = url.pathname === "/fixture/preview-account-link";
+      if ((url.pathname === accountLinkPath || preview) && request.method === "POST") {
+        if (preview) {
+          credentialCalls.preview++;
+          assert.equal(request.headers.authorization, undefined);
+        } else if (request.socket.encrypted) {
           credentialCalls.appPass++;
           assert.ok(request.headers.authorization === `Bearer ${startingKey}`, "Require the synthetic starting key over HTTPS");
         } else {
-          credentialCalls.google++;
-          const match = /^Bearer fold-fixture\.([\w-]+)\.signature$/.exec(request.headers.authorization ?? "");
-          assert.ok(match, "The account-link request must authenticate as the workload");
-          assert.equal(JSON.parse(Buffer.from(match[1], "base64url").toString()).aud, audience);
+          credentialCalls.unexpected++;
+          return write(response, 403, {});
         }
         assert.deepEqual(Object.keys(data).sort(), ["email", "purpose"]);
         assert.equal(data.purpose, "reset");
@@ -206,12 +204,10 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
       NEANDER_AUTH_API_KEY: "fold-emulator-only", FIREBASE_AUTH_EMULATOR_HOST: emulated,
       AWS_REGION: "us-east-1", AWS_ACCESS_KEY_ID: "fold-test-only", AWS_SECRET_ACCESS_KEY: "fold-test-only",
       NEANDER_EMAIL_API_URL: address,
-      NEANDER_AUTH_ACCOUNT_LINK_URL: address + accountLinkPath,
       GCE_METADATA_HOST: `127.0.0.1:${mailPort}`, METADATA_SERVER_DETECTION: "assume-present",
     };
     const host = process.platform === "darwin" ? "host.docker.internal" : "127.0.0.1";
     return { environment, runtimeEnvironment: { ...environment, FIREBASE_AUTH_EMULATOR_HOST: `${host}:${authPort}`,
-      NEANDER_EMAIL_API_URL: `http://${host}:${mailPort}`, GCE_METADATA_HOST: `${host}:${mailPort}`,
-      NEANDER_AUTH_ACCOUNT_LINK_URL: `http://${host}:${mailPort}${accountLinkPath}` }, mail: address, sharedCredentials, close };
+      NEANDER_EMAIL_API_URL: `http://${host}:${mailPort}`, GCE_METADATA_HOST: `${host}:${mailPort}` }, mail: address, sharedCredentials, close };
   } catch (error) { await close(); throw error; }
 }

@@ -22,7 +22,8 @@ const unknownEmail = `unknown-${randomUUID()}@example.invalid`;
 const disabledEmail = `disabled-${randomUUID()}@example.invalid`;
 const password = "First fictional Fold password!";
 const changed = "Replacement fictional Fold password!";
-const scenario = process.argv[2] ?? "legacy";
+const scenario = process.argv[2];
+const isPreview = scenario === "preview";
 const addressPrefix = `2001:db8:${randomInt(65536).toString(16)}:${randomInt(65536).toString(16)}::`;
 let ip = 0;
 const client = (path, { body, cookie, from = origin, address } = {}) => fetch(origin + path, {
@@ -57,13 +58,6 @@ async function linkMode(mode) {
   });
   assert.equal(result.status, 204);
 }
-async function waitForLinkCount(expected) {
-  for (let i = 0; i < 50; i++) {
-    if ((await linkRequests()).filter(request => request.email === email).length === expected) return;
-    await delay(100);
-  }
-  assert.fail("The built app did not issue the expected account-link request.");
-}
 async function requestReset(recipient) {
   return (await expect("/api/auth/request-password-reset", { body: { email: recipient } })).json();
 }
@@ -85,7 +79,7 @@ async function completedReset(recipient, outcome) {
 }
 async function verify() {
   const before = await credentialCalls();
-  if (scenario === "wrong-origin" || scenario === "invalid-mode") {
+  if (["wrong-origin", "missing-mode", "invalid-mode", "retired-mode"].includes(scenario)) {
     await expect("/api/auth/request-password-reset", { body: { email } }, 503);
     assert.deepEqual(await credentialCalls(), before);
     return;
@@ -98,7 +92,7 @@ async function verify() {
   const countMailJobs = async (recipient = email) => (await db.query(
     "SELECT count(*)::int AS count FROM mail_jobs WHERE recipient=$1", [recipient],
   )).rows[0].count;
-  if (scenario === "missing-key") {
+  if (scenario === "missing-key" || scenario === "missing-preview-helper") {
     const unknown = await completedReset(unknownEmail, "completed");
     assert.deepEqual(await completedReset(email, "failed"), unknown);
     assert.deepEqual(await credentialCalls(), before);
@@ -116,24 +110,20 @@ async function verify() {
   const form = await (await expect("/api/forms", { body: {}, cookie: original }, 201)).json();
 
   await expect("/api/auth/request-password-reset", { from: "https://wrong.example", body: { email } }, 403);
-  const unknown = scenario === "app-pass"
-    ? await completedReset(unknownEmail, "completed")
-    : await requestReset(unknownEmail);
-  if (scenario === "app-pass") {
-    await expect("/api/auth/sign-up/email", { body: { name: "Disabled fixture owner", email: disabledEmail, password } });
-    const disabled = await identity.getUserByEmail(disabledEmail);
-    const [profile] = (await db.query('SELECT native_uid FROM "user" WHERE email=$1', [disabledEmail])).rows;
-    assert.equal(profile?.native_uid, disabled.uid);
-    assert.equal((await identity.updateUser(disabled.uid, { disabled: true })).disabled, true);
-    assert.deepEqual(await completedReset(disabledEmail, "completed"), unknown);
-    assert.deepEqual(await credentialCalls(), before);
-    assert.equal(await countMailJobs(disabledEmail), 0);
-    console.log("FOLD_DISABLED_IDENTITY_RECOVERY_PASSED: generic response, zero credential calls, zero mail jobs");
-  }
-  await linkMode(scenario === "app-pass" ? "redirect" : "unavailable");
-  const unissued = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
+  const unknown = await completedReset(unknownEmail, "completed");
+  await expect("/api/auth/sign-up/email", { body: { name: "Disabled fixture owner", email: disabledEmail, password } });
+  const disabled = await identity.getUserByEmail(disabledEmail);
+  const [profile] = (await db.query('SELECT native_uid FROM "user" WHERE email=$1', [disabledEmail])).rows;
+  assert.equal(profile?.native_uid, disabled.uid);
+  assert.equal((await identity.updateUser(disabled.uid, { disabled: true })).disabled, true);
+  assert.deepEqual(await completedReset(disabledEmail, "completed"), unknown);
+  assert.deepEqual(await credentialCalls(), before);
+  assert.equal(await countMailJobs(disabledEmail), 0);
+  console.log("FOLD_DISABLED_IDENTITY_RECOVERY_PASSED: generic response, zero credential calls, zero mail jobs");
+  await linkMode(isPreview ? "no_action" : "redirect");
+  const unissued = await completedReset(email, isPreview ? "completed" : "failed");
   assert.deepEqual(unissued, unknown);
-  await waitForLinkCount(1);
+  assert.equal((await linkRequests()).filter(request => request.email === email).length, 1);
   assert.equal(await countMailJobs(), 0);
   await linkMode("issue");
   const known = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
@@ -142,17 +132,9 @@ async function verify() {
   assert.deepEqual((await linkRequests()).filter(request => request.email === email), [
     { purpose: "reset", email }, { purpose: "reset", email },
   ]);
-  const after = await credentialCalls();
-  assert.equal(after.redirect, before.redirect, "An account-link redirect must never be followed");
-  if (scenario === "app-pass") {
-    assert.equal(after.appPass - before.appPass, 2);
-    assert.equal(after.metadata, before.metadata, "Shared mode must not mint a Google token");
-    assert.equal(after.google, before.google, "Shared mode must not make a legacy request");
-  } else {
-    assert.equal(after.google - before.google, 2);
-    assert.ok(after.metadata > before.metadata, "Google mode must mint an audience-bound token");
-    assert.equal(after.appPass, before.appPass);
-  }
+  const credential = isPreview ? "preview" : "appPass";
+  assert.deepEqual(await credentialCalls(), { ...before, [credential]: before[credential] + 2 },
+    "Only the selected credential path may issue links, and redirects must not be followed");
   assert.equal((await linkRequests()).some(request => request.email === unknownEmail), false);
   const link = new URL(message.text.match(/https?:\/\/[^\s]+/)[0]);
   assert.equal(link.origin, origin);
@@ -185,9 +167,9 @@ async function verify() {
   await delay(1100);
   await identity.revokeRefreshTokens(native.uid);
   await expect("/api/me", { cookie: revocable }, 401);
-  await expect("/api/auth/request-password-reset", { body: { email } });
+  await completedReset(email, "completed");
   await expect("/api/auth/request-password-reset", { body: { email } }, 429);
-  const reset = scenario === "app-pass" ? "origin-bound reset" : "audience-bound reset";
+  const reset = isPreview ? "mounted Preview reset" : "origin-bound reset";
   console.log(`FOLD_MANAGED_ACCOUNT_PASSED: native signup, tenant separation, hash-only sessions, ${reset}, generic failure, SES message, single use, revocation and persisted form`);
 }
 try {
