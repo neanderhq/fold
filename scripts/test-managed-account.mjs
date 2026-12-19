@@ -126,7 +126,7 @@ async function verify() {
   assert.equal((await linkRequests()).filter(request => request.email === email).length, 1);
   assert.equal(await countMailJobs(), 0);
   await linkMode("issue");
-  const known = await (await expect("/api/auth/request-password-reset", { body: { email } })).json();
+  const known = await completedReset(email, "completed");
   assert.deepEqual(known, unknown, "Recovery always confirms generically.");
   const message = await delivery();
   assert.deepEqual((await linkRequests()).filter(request => request.email === email), [
