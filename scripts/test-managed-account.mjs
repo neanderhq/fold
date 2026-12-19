@@ -66,16 +66,9 @@ async function completedReset(recipient, outcome) {
   assert.ok(path, "Require the packaged recovery completion observer");
   const previous = await readFile(path, "utf8");
   const response = await requestReset(recipient);
-  const deadline = Date.now() + 45_000;
-  while (Date.now() < deadline) {
-    const events = await readFile(path, "utf8");
-    if (events !== previous) {
-      assert.equal(events, previous + outcome + "\n");
-      return response;
-    }
-    await delay(50);
-  }
-  assert.fail("The built app did not finish the recovery attempt");
+  assert.equal(await readFile(path, "utf8"), previous + outcome + "\n",
+    "The built app finishes its recovery attempt before returning the response");
+  return response;
 }
 async function verify() {
   const before = await credentialCalls();
