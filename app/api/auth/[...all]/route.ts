@@ -1,5 +1,4 @@
 import { channel } from "node:diagnostics_channel";
-import { after } from "next/server.js";
 import { authenticate, getSession, signOut } from "@/server/auth";
 import { HttpError, endpoint, json, readJson, requireOrigin } from "@/server/http";
 import { confirmRecovery, recoveryConfiguration, requestRecovery, RESET_CONFIRMATION } from "@/server/password-recovery";
@@ -41,16 +40,15 @@ export function POST(request: Request) {
     if (action === "request-password-reset") {
       const rate = await recoveryRateStorage.consume(`recovery-email:${email}`, { window: 15 * 60, max: 3 });
       if (!rate.allowed) throw new HttpError(429, "Too many requests. Try again later.");
-      after(async () => {
-        let failed = false;
-        try { await requestRecovery(email); }
-        catch {
-          failed = true;
-          console.error("Fold managed recovery could not send");
-        } finally {
-          if (recoveryCompleted.hasSubscribers) recoveryCompleted.publish({ failed });
-        }
-      });
+      // Finish the managed mail submission while the Cloud Run request is active.
+      let failed = false;
+      try { await requestRecovery(email); }
+      catch {
+        failed = true;
+        console.error("Fold managed recovery could not send");
+      } finally {
+        if (recoveryCompleted.hasSubscribers) recoveryCompleted.publish({ failed });
+      }
       return json({ status: true, message: RESET_CONFIRMATION });
     }
     if (action !== "sign-up/email" && action !== "sign-in/email") throw new HttpError(404, "Not found.");
