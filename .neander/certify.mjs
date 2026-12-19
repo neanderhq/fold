@@ -50,15 +50,17 @@ function sessionCookie(response) {
   return response.headers.getSetCookie().map(value => value.split(';', 1)[0]).join('; ');
 }
 
-async function signIn(password) {
+async function signInOwner(password, ownerId, originalCookie) {
   const response = await app('/api/auth/sign-in/email', 200, 'POST', { email: inbox, password }, null);
   const freshCookie = sessionCookie(response);
   assert.ok(freshCookie, 'Replacement password sign-in establishes a session');
+  assert.ok(freshCookie !== originalCookie, 'Replacement password sign-in creates a fresh session');
+  assert.ok((await getSession(freshCookie))?.user?.id === ownerId, 'The fresh session belongs to the original owner');
   return freshCookie;
 }
 
-async function getSession() {
-  return (await app('/api/auth/get-session')).json();
+async function getSession(sessionCookie) {
+  return (await app('/api/auth/get-session', 200, 'GET', undefined, sessionCookie)).json();
 }
 
 const ready = await app('/ready');
@@ -78,6 +80,7 @@ assert.ok(cookie, 'Managed sign-up establishes a session');
 let formId;
 let emailId;
 let replacementPassword;
+let journeyPassed = false;
 try {
   const session = await getSession();
   assert.equal(session?.user?.id, user.id);
@@ -129,23 +132,27 @@ try {
   replacementPassword = `Fold-${randomUUID()}`;
   const reset = await app('/api/auth/reset-password', 200, 'POST', { token, newPassword: replacementPassword }, null);
   assert.ok((await reset.json()).status === true, 'Fold confirms password reset');
-  cookie = await signIn(replacementPassword);
-  assert.ok(cookie !== originalCookie, 'Replacement password sign-in creates a fresh session');
-  assert.ok((await getSession())?.user?.id === user.id, 'The fresh session belongs to the original owner');
+  cookie = await signInOwner(replacementPassword, user.id, originalCookie);
   const recoveredForm = await (await app(path)).json();
   assert.ok(recoveredForm.id === formId && recoveredForm.draft.title === revisedTitle,
     'The original owner can still access the same saved form');
+  journeyPassed = true;
 } finally {
   try {
-    if (formId) {
-      // A reset can revoke the original session even if the probe fails before sign-in.
-      if (replacementPassword && cookie === originalCookie && !(await getSession())?.user) {
-        cookie = await signIn(replacementPassword);
+    try {
+      if (formId) {
+        // A reset can revoke the original session even if the probe fails before sign-in.
+        if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
+          cookie = await signInOwner(replacementPassword, user.id, originalCookie);
+        }
+        await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
       }
-      await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+    } finally {
+      await app('/api/auth/sign-out', 200, 'POST', {});
     }
-  } finally {
-    await app('/api/auth/sign-out', 200, 'POST', {});
+  } catch (error) {
+    if (journeyPassed) throw error;
+    console.error('Fold certification cleanup also failed');
   }
 }
 

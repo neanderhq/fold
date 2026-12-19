@@ -15,6 +15,7 @@ const subject = 'Reset your Fold password';
 
 async function runProbe(t, {
   htmlOnly = false, failFirstSignIn = false, lateDelivery = false, recoveredOwner = 'owner', recoveredForm = 'form',
+  failSignOut = false,
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'fold-certify-'));
   const result = join(directory, receipt);
@@ -112,6 +113,7 @@ async function runProbe(t, {
         return json({ title: published });
       case 'GET /api/forms/form':
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
+        if (replacementPassword && recoveredOwner !== 'owner') return json({}, 404);
         return json({ id: replacementPassword ? recoveredForm : 'form', draft: { title }, isPublished: true });
       case 'POST /api/auth/request-password-reset':
         assert.ok(data.email === inbox);
@@ -127,9 +129,13 @@ async function runProbe(t, {
         signIns += 1;
         return failFirstSignIn && signIns === 1 ? json({}, 503) : session(newCookie);
       case 'POST /api/forms/form/archive':
-      case 'POST /api/auth/sign-out':
+        if (replacementPassword && headers.Cookie === oldCookie) return json({}, 401);
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
+        if (replacementPassword && recoveredOwner !== 'owner') return json({}, 404);
         return json();
+      case 'POST /api/auth/sign-out':
+        assert.ok(headers.Cookie === oldCookie || (headers.Cookie === newCookie && recoveredOwner === 'owner'));
+        return failSignOut ? json({}, 503) : json();
       default:
         assert.fail('Unexpected certification request');
     }
@@ -160,9 +166,9 @@ test('archives and signs out after a replacement sign-in failure without certify
   const { probe, result, calls } = await runProbe(t, { failFirstSignIn: true });
   await assert.rejects(probe, /POST \/api\/auth\/sign-in\/email/);
   await assert.rejects(readFile(result), { code: 'ENOENT' });
-  assert.deepEqual(calls.slice(-5), [
+  assert.deepEqual(calls.slice(-6), [
     'POST /api/auth/sign-in/email', 'GET /api/auth/get-session', 'POST /api/auth/sign-in/email',
-    'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
+    'GET /api/auth/get-session', 'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
   ]);
 });
 
@@ -175,12 +181,24 @@ test('rejects a reset message fetched after the delivery deadline and cleans up'
   ]);
 });
 
-test('rejects a replacement session that belongs to a different owner', async t => {
-  const { probe, result, calls } = await runProbe(t, { recoveredOwner: 'other-owner' });
+test('rejects a different owner before reading or archiving with the replacement session', async t => {
+  const { probe, result, calls } = await runProbe(t, { recoveredOwner: 'other-owner', failSignOut: true });
   await assert.rejects(probe, /The fresh session belongs to the original owner/);
   await assert.rejects(readFile(result), { code: 'ENOENT' });
-  assert.deepEqual(calls.slice(-3), [
-    'GET /api/auth/get-session', 'POST /api/forms/form/archive', 'POST /api/auth/sign-out',
+  assert.deepEqual(calls.slice(calls.indexOf('POST /api/auth/reset-password') + 1), [
+    'POST /api/auth/sign-in/email', 'GET /api/auth/get-session',
+    'GET /api/auth/get-session', 'POST /api/auth/sign-in/email',
+    'GET /api/auth/get-session', 'POST /api/auth/sign-out',
+  ]);
+});
+
+test('rejects a different owner during cleanup and preserves the initial sign-in failure', async t => {
+  const { probe, result, calls } = await runProbe(t, { failFirstSignIn: true, recoveredOwner: 'other-owner' });
+  await assert.rejects(probe, /POST \/api\/auth\/sign-in\/email/);
+  await assert.rejects(readFile(result), { code: 'ENOENT' });
+  assert.deepEqual(calls.slice(calls.indexOf('POST /api/auth/reset-password') + 1), [
+    'POST /api/auth/sign-in/email', 'GET /api/auth/get-session', 'POST /api/auth/sign-in/email',
+    'GET /api/auth/get-session', 'POST /api/auth/sign-out',
   ]);
 });
 
