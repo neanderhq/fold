@@ -179,6 +179,11 @@ try {
     FROM forms CROSS JOIN generate_series(1, 46) AS n WHERE id = $1
     RETURNING id, archived
   `, [form.id, JSON.stringify(largeDraft), JSON.stringify(largePublished)]);
+  // The second owner's form sorts after the first owner's cursor, so ordering
+  // alone cannot account for its absence in either continuation check.
+  await db.query("UPDATE forms SET updated_at = '2024-01-01T00:00:00Z' WHERE id = $1", [secondForm.id]);
+  const secondOwnersList = (await request("/api/forms?status=active", { cookie: second })).data;
+  assert.deepEqual(secondOwnersList.records.map(item => item.id), [secondForm.id]); checks++;
   const firstPage = (await request("/api/forms?status=active", { cookie: first })).data;
   const archivedPage = (await request("/api/forms?status=archived", { cookie: first })).data;
   for (const [status, page, older] of [["active", firstPage, false], ["archived", archivedPage, true]]) {
@@ -190,7 +195,7 @@ try {
     const records = [...page.records, ...lastPage.records];
     const ids = records.map(item => item.id);
     assert.equal(new Set(ids).size, ids.length);
-    assert.ok(!ids.includes(secondForm.id));
+    assert.ok(!lastPage.records.some(item => item.id === secondForm.id), "Continuation must exclude the older form from the other workspace");
     assert.deepEqual(records.filter(item => item.title === largeDraft.title).map(item => item.id),
       fixtures.filter(item => item.archived === older).map(item => item.id).sort().reverse());
     for (const item of records) {
@@ -202,7 +207,7 @@ try {
   assert.equal(firstPage.records.find(item => item.id === form.id).responseCount, finalTotal);
   assert.ok(firstPage.records.some(item => item.title === largeDraft.title && item.isPublished && item.responseCount === 0));
   const foreignPage = (await request(`/api/forms?status=active&after=${firstPage.nextCursor}`, { cookie: second })).data;
-  assert.deepEqual(foreignPage, { records: [], nextCursor: null });
+  assert.deepEqual(foreignPage, { records: [], nextCursor: null }, "A foreign cursor must not page the caller's workspace");
   const wrongStatusPage = (await request(`/api/forms?status=archived&after=${firstPage.nextCursor}`, { cookie: first })).data;
   assert.deepEqual(wrongStatusPage, { records: [], nextCursor: null });
   await request("/api/forms?after=invalid", { cookie: first, expected: 400 });
