@@ -167,8 +167,58 @@ try {
   const unpublishRace = await Promise.all([request(publicPath, { method: "POST", body: { revision: currentRevision, answers: currentAnswers }, expected: [201, 404] }), request(`${path}/unpublish`, { method: "POST", cookie: first, body: {} })]);
   const finalTotal = expectedTotal + (unpublishRace[0].response.status === 201 ? 1 : 0);
   await request(publicPath, { method: "POST", body: { answers: currentAnswers }, expected: 404 });
-  const listed = (await request("/api/forms", { cookie: first })).data;
-  assert.equal(listed.find((item) => item.id === form.id).responseCount, finalTotal); checks++;
+  const largeDraft = {
+    title: "Large synthetic draft",
+    blocks: Array.from({ length: 30 }, () => ({ id: randomUUID(), type: "short_text", label: "Synthetic question", description: "Fictional fixture text. ".repeat(35), required: false })),
+  };
+  const largePublished = { ...largeDraft, title: "Large published snapshot" };
+  const { rows: fixtures } = await db.query(`
+    INSERT INTO forms (workspace_id, draft, published, archived, is_published, updated_at)
+    SELECT workspace_id, $2::jsonb, $3::jsonb, n > 24, n <= 24,
+      '2024-02-01T00:00:00.000123Z'::timestamptz
+    FROM forms CROSS JOIN generate_series(1, 46) AS n WHERE id = $1
+    RETURNING id, archived
+  `, [form.id, JSON.stringify(largeDraft), JSON.stringify(largePublished)]);
+  // The second owner's form sorts after the first owner's cursor, so ordering
+  // alone cannot account for its absence in either continuation check.
+  await db.query("UPDATE forms SET updated_at = '2024-01-01T00:00:00Z' WHERE id = $1", [secondForm.id]);
+  const secondOwnersList = (await request("/api/forms?status=active", { cookie: second })).data;
+  assert.deepEqual(secondOwnersList.records.map(item => item.id), [secondForm.id]); checks++;
+  const firstPage = (await request("/api/forms?status=active", { cookie: first })).data;
+  const archivedPage = (await request("/api/forms?status=archived", { cookie: first })).data;
+  for (const [status, page, older] of [["active", firstPage, false], ["archived", archivedPage, true]]) {
+    assert.equal(page.records.length, 20);
+    assert.equal(page.nextCursor, page.records.at(-1).id);
+    const lastPage = (await request(`/api/forms?status=${status}&after=${page.nextCursor}`, { cookie: first })).data;
+    assert.equal(lastPage.nextCursor, null);
+    assert.ok(lastPage.records.length > 0 && lastPage.records.length <= 20);
+    const records = [...page.records, ...lastPage.records];
+    const ids = records.map(item => item.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(!lastPage.records.some(item => item.id === secondForm.id), "Continuation must exclude the older form from the other workspace");
+    assert.deepEqual(records.filter(item => item.title === largeDraft.title).map(item => item.id),
+      fixtures.filter(item => item.archived === older).map(item => item.id).sort().reverse());
+    for (const item of records) {
+      assert.equal(item.archived, older);
+      assert.deepEqual(Object.keys(item).sort(), ["archived", "createdAt", "id", "isPublished", "responseCount", "title", "updatedAt"]);
+    }
+    checks += 9;
+  }
+  assert.equal(firstPage.records.find(item => item.id === form.id).responseCount, finalTotal);
+  assert.ok(firstPage.records.some(item => item.title === largeDraft.title && item.isPublished && item.responseCount === 0));
+  const foreignPage = (await request(`/api/forms?status=active&after=${firstPage.nextCursor}`, { cookie: second })).data;
+  assert.deepEqual(foreignPage, { records: [], nextCursor: null }, "A foreign cursor must not page the caller's workspace");
+  const wrongStatusPage = (await request(`/api/forms?status=archived&after=${firstPage.nextCursor}`, { cookie: first })).data;
+  assert.deepEqual(wrongStatusPage, { records: [], nextCursor: null });
+  await request("/api/forms?after=invalid", { cookie: first, expected: 400 });
+  await request("/api/forms?status=invalid", { cookie: first, expected: 400 });
+  const fixturePath = `/api/forms/${firstPage.nextCursor}`;
+  const detail = (await request(fixturePath, { cookie: first })).data;
+  assert.deepEqual(detail.draft, largeDraft);
+  assert.deepEqual(detail.published, largePublished);
+  await request(fixturePath, { cookie: second, expected: 404 });
+  checks += 6;
+  console.log("FORMS_LIST_PASSED bounded summaries, active and archived continuation, workspace isolation, response counts, and full owner detail.");
   const publicHeaders = (await request(`/f/${form.id}`)).response.headers;
   assert.ok(publicHeaders.get("content-security-policy")?.includes("frame-ancestors *")); assert.equal(publicHeaders.get("x-frame-options"), null); checks += 2;
   const privateHeaders = (await request("/api/health")).response.headers;

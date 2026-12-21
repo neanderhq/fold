@@ -1,4 +1,5 @@
-import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { isRecord, parseSchema, validId } from "@/lib/form-schema";
 import { starterDraft } from "@/lib/form-starters";
 import { deliverySettingsApi } from "./delivery-settings";
@@ -10,6 +11,38 @@ import { getDb } from "./db";
 import { forms, responses } from "./schema";
 import { ensureWorkspace, requireOwner } from "./owner";
 import { endpoint, HttpError, json, readJson, requireOrigin } from "./http";
+
+const formPageSize = 20;
+
+async function listWorkspaceForms(db: ReturnType<typeof getDb>, workspaceId: string, url: URL) {
+  const status = url.searchParams.get("status");
+  const after = url.searchParams.get("after");
+  if (status !== null && status !== "active" && status !== "archived") throw new HttpError(400, "Invalid form status.");
+  if (after !== null && !validId(after)) throw new HttpError(400, "Invalid form cursor.");
+
+  const cursor = alias(forms, "cursor_form");
+  // Compare in PostgreSQL to retain the full timestamp precision at page boundaries.
+  const boundary = after === null ? undefined : db.select({ updatedAt: cursor.updatedAt, id: cursor.id }).from(cursor)
+    .where(and(eq(cursor.id, after), eq(cursor.workspaceId, workspaceId), status === null ? undefined : eq(cursor.archived, status === "archived")));
+  const continuation = boundary && sql`(${forms.updatedAt}, ${forms.id}) < (${boundary})`;
+  const page = db.select({ id: forms.id, updatedAt: forms.updatedAt }).from(forms)
+    .where(and(eq(forms.workspaceId, workspaceId), status === null ? undefined : eq(forms.archived, status === "archived"), continuation))
+    .orderBy(desc(forms.updatedAt), desc(forms.id)).limit(formPageSize + 1).as("form_page");
+
+  const records = await db.select({
+    id: forms.id,
+    title: sql<string>`${forms.draft}->>'title'`,
+    isPublished: forms.isPublished,
+    archived: forms.archived,
+    createdAt: forms.createdAt,
+    updatedAt: forms.updatedAt,
+    responseCount: sql<number>`(select count(*) from ${responses} where ${responses.formId} = ${forms.id})`.mapWith(Number),
+  }).from(page).innerJoin(forms, eq(forms.id, page.id)).orderBy(desc(page.updatedAt), desc(page.id));
+
+  const hasMore = records.length > formPageSize;
+  if (hasMore) records.pop();
+  return { records, nextCursor: hasMore ? records[formPageSize - 1].id : null };
+}
 
 function responseFilters(url: URL) {
   const conditions = [];
@@ -38,8 +71,7 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
     const db = getDb();
     if (path.length === 0) {
       if (request.method === "GET") {
-        const records = await db.select({ form: forms, responseCount: count(responses.id) }).from(forms).leftJoin(responses, eq(responses.formId, forms.id)).where(eq(forms.workspaceId, workspace.id)).groupBy(forms.id).orderBy(desc(forms.updatedAt));
-        return json(records.map(({ form, responseCount }) => ({ ...form, responseCount })));
+        return json(await listWorkspaceForms(db, workspace.id, new URL(request.url)));
       }
       if (request.method !== "POST") throw new HttpError(405, "Method not allowed.");
       const body = await readJson(request);
