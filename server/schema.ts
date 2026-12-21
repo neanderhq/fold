@@ -48,6 +48,12 @@ export const mailJobs = pgTable("mail_jobs", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index("mail_jobs_scope_created_idx").on(table.scope, table.createdAt)]);
 
+export const recoveryClaims = pgTable("recovery_claims", {
+  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  token: uuid("token").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 export const responseSettings = pgTable("response_settings", {
   formId: uuid("form_id").primaryKey().references(() => forms.id, { onDelete: "cascade" }),
   alert: jsonb("alert").$type<AlertSettings>().notNull().default({}),
