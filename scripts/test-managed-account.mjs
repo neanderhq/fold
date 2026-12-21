@@ -18,6 +18,7 @@ const fixture = initializeApp({ projectId }, "fold-account-test");
 const manager = getAuth(fixture).tenantManager();
 const identity = manager.authForTenant(tenantId);
 const email = `manage-${randomUUID()}@example.invalid`;
+const unrelatedEmail = `owner-${randomUUID()}@example.invalid`;
 const unknownEmail = `unknown-${randomUUID()}@example.invalid`;
 const disabledEmail = `disabled-${randomUUID()}@example.invalid`;
 const password = "First fictional Fold password!";
@@ -26,7 +27,8 @@ const scenario = process.argv[2];
 const isPreview = scenario === "preview";
 const addressPrefix = `2001:db8:${randomInt(65536).toString(16)}:${randomInt(65536).toString(16)}::`;
 let ip = 0;
-const client = (path, { body, cookie, from = origin, address } = {}) => fetch(origin + path, {
+const client = (path, { body, cookie, from = origin, address, signal } = {}) => fetch(origin + path, {
+  signal,
   method: body === undefined ? "GET" : "POST", headers: {
     ...(body === undefined ? {} : { "content-type": "application/json", origin: from }),
     ...(cookie ? { cookie } : {}), "x-forwarded-for": address ?? addressPrefix + (++ip).toString(16),
@@ -58,8 +60,8 @@ async function linkMode(mode) {
   });
   assert.equal(result.status, 204);
 }
-async function requestReset(recipient) {
-  return (await expect("/api/auth/request-password-reset", { body: { email: recipient } })).json();
+async function requestReset(recipient, signal) {
+  return (await expect("/api/auth/request-password-reset", { body: { email: recipient }, signal })).json();
 }
 async function completedReset(recipient, outcome) {
   const path = process.env.FOLD_RECOVERY_TEST_EVENTS;
@@ -70,6 +72,49 @@ async function completedReset(recipient, outcome) {
     "The built app finishes its recovery attempt before returning the response");
   return response;
 }
+
+async function verifyRecoveryConcurrency(unknown, cookie) {
+  const form = await (await expect("/api/forms", { body: {}, cookie }, 201)).json();
+  const gate = (stage, options) => fetch(`${mail}/fixture/recovery-gates/${stage}`, options);
+  const stages = ["issuer", "mail"];
+  const observed = process.env.FOLD_RECOVERY_TEST_EVENTS;
+  const previous = await readFile(observed, "utf8");
+  let primary;
+  try {
+    for (const stage of stages) {
+      assert.equal((await gate(stage, { method: "PUT", body: JSON.stringify({ recipient: email }) })).status, 204);
+    }
+    primary = requestReset(email, AbortSignal.timeout(25000));
+    // Attach a handler immediately so fixture cleanup can run even if the request fails early.
+    void primary.catch(() => {});
+    for (const stage of stages) {
+      const waiting = AbortSignal.timeout(8000);
+      while (!(await (await gate(stage, { signal: waiting })).json()).entered) {
+        await delay(25, undefined, { signal: waiting });
+      }
+      const [{ open }] = (await db.query(`SELECT count(*)::int AS open FROM pg_stat_activity
+        WHERE datname = current_database() AND state LIKE 'idle in transaction%'`)).rows;
+      assert.equal(open, 0, `No Fold transaction remains open while the ${stage} fixture is paused`);
+      const signal = AbortSignal.timeout(3000);
+      const [response, duplicate] = await Promise.all([
+        expect(`/api/forms/${form.id}`, { cookie, signal }), requestReset(email, signal),
+      ]);
+      assert.equal((await response.json()).id, form.id, `Unrelated owner can read during ${stage} I/O`);
+      assert.deepEqual(duplicate, unknown, `Overlapping request finishes during ${stage} I/O`);
+      assert.equal((await gate(stage, { method: "DELETE" })).status, 204);
+    }
+    assert.deepEqual(await primary, unknown, "Recovery always confirms generically.");
+    assert.equal(await readFile(observed, "utf8"), previous + "completed\n".repeat(3),
+      "All three recovery requests finished their recovery work before returning");
+    const messages = await (await fetch(mail + "/fixture/events")).json();
+    assert.equal(messages.filter(({ message }) => message.to.includes(email) && message.subject === "Reset your Fold password").length, 1,
+      "Overlapping recovery requests produce one logical send");
+  } finally {
+    await Promise.all(stages.map(stage => gate(stage, { method: "DELETE" })));
+    await primary?.catch(() => {});
+  }
+}
+
 async function verify() {
   const before = await credentialCalls();
   if (["wrong-origin", "missing-mode", "invalid-mode", "retired-mode"].includes(scenario)) {
@@ -113,18 +158,22 @@ async function verify() {
   assert.deepEqual(await credentialCalls(), before);
   assert.equal(await countMailJobs(disabledEmail), 0);
   console.log("FOLD_DISABLED_IDENTITY_RECOVERY_PASSED: generic response, zero credential calls, zero mail jobs");
+  const unrelated = await expect("/api/auth/sign-up/email", {
+    body: { name: "Unrelated fixture owner", email: unrelatedEmail, password },
+  });
+  const unrelatedCookie = unrelated.headers.getSetCookie()[0].split(";")[0];
   await linkMode(isPreview ? "no_action" : "redirect");
-  const unissued = await completedReset(email, isPreview ? "completed" : "failed");
+  const unissued = await completedReset(unrelatedEmail, isPreview ? "completed" : "failed");
   assert.deepEqual(unissued, unknown);
-  assert.equal((await linkRequests()).filter(request => request.email === email).length, 1);
-  assert.equal(await countMailJobs(), 0);
+  assert.equal((await linkRequests()).filter(request => request.email === unrelatedEmail).length, 1);
+  assert.equal(await countMailJobs(unrelatedEmail), 0);
   await linkMode("issue");
-  const known = await completedReset(email, "completed");
-  assert.deepEqual(known, unknown, "Recovery always confirms generically.");
+  await verifyRecoveryConcurrency(unknown, unrelatedCookie);
   const message = await delivery();
   assert.deepEqual((await linkRequests()).filter(request => request.email === email), [
-    { purpose: "reset", email }, { purpose: "reset", email },
+    { purpose: "reset", email },
   ]);
+  console.log("FOLD_RECOVERY_CONCURRENCY_PASSED: unrelated form reads during both provider calls, one issuance, one logical send");
   const credential = isPreview ? "preview" : "appPass";
   assert.deepEqual(await credentialCalls(), { ...before, [credential]: before[credential] + 2 },
     "Only the selected credential path may issue links, and redirects must not be followed");
@@ -160,7 +209,6 @@ async function verify() {
   await delay(1100);
   await identity.revokeRefreshTokens(native.uid);
   await expect("/api/me", { cookie: revocable }, 401);
-  await completedReset(email, "completed");
   await expect("/api/auth/request-password-reset", { body: { email } }, 429);
   const reset = isPreview ? "mounted Preview reset" : "origin-bound reset";
   console.log(`FOLD_MANAGED_ACCOUNT_PASSED: native signup, tenant separation, hash-only sessions, ${reset}, generic failure, SES message, single use, revocation and persisted form`);
@@ -169,7 +217,7 @@ try {
   await verify();
   console.log(`FOLD_ACCOUNT_LINK_CREDENTIAL_PASSED: ${scenario}`);
 } finally {
-  await db.query('DELETE FROM "user" WHERE email IN ($1, $2)', [email, disabledEmail]);
+  await db.query('DELETE FROM "user" WHERE email IN ($1, $2, $3)', [email, disabledEmail, unrelatedEmail]);
   await db.end();
   await deleteApp(fixture);
 }

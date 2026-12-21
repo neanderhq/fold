@@ -74,6 +74,13 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
     const events = [], requests = [], receipts = new Map();
     const cancellationModes = new Map();
     const accountRequests = [];
+    const recoveryGates = new Map();
+    async function pauseRecovery(stage, recipient) {
+      const gate = recoveryGates.get(stage);
+      if (gate?.recipient !== recipient) return;
+      gate.entered = true;
+      await Promise.race([gate.released.promise, delay(8000, undefined, { ref: false })]);
+    }
     const accountLinkPath = "/cloud/auth/account-link";
     const startingKey = withSharedCredentials ? randomBytes(32).toString("base64url") : null;
     const credentialCalls = { metadata: 0, preview: 0, appPass: 0, redirect: 0, unexpected: 0 };
@@ -94,6 +101,19 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
       for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks).toString();
       const data = JSON.parse(body || "{}");
+      const gateStage = /^\/fixture\/recovery-gates\/(issuer|mail)$/.exec(url.pathname)?.[1];
+      if (gateStage) {
+        if (request.method === "GET") return write(response, 200, { entered: recoveryGates.get(gateStage)?.entered ?? false });
+        if (request.method === "PUT") {
+          recoveryGates.set(gateStage, { recipient: data.recipient, entered: false, released: Promise.withResolvers() });
+          return response.writeHead(204).end();
+        }
+        if (request.method === "DELETE") {
+          recoveryGates.get(gateStage)?.released.resolve();
+          recoveryGates.delete(gateStage);
+          return response.writeHead(204).end();
+        }
+      }
       if (request.url === "/fixture/account-link-mode" && request.method === "POST") {
         linkMode = data.mode;
         return response.writeHead(204).end();
@@ -120,6 +140,7 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
         if (linkMode === "unavailable") return write(response, 503, { status: "unavailable" });
         if (linkMode === "redirect") return response.writeHead(307, { location: "/fixture/account-link-redirect" }).end();
         if (linkMode === "no_action") return write(response, 200, { status: "no_action" });
+        await pauseRecovery("issuer", data.email);
         const link = new URL(await auth.generatePasswordResetLink(data.email));
         return write(response, 200, { status: "issued", code: link.searchParams.get("oobCode") });
       }
@@ -168,6 +189,7 @@ export async function startNativeFixtures({ withSharedCredentials = false } = {}
       assert.equal(typeof data.html, "string");
       assert.deepEqual(Object.keys(data).sort(), ["html", "subject", "text", "to"]);
       requests.push({ method: "POST", key: sendKey, body });
+      await pauseRecovery("mail", data.to);
       const prior = receipts.get(sendKey);
       if (prior) return prior.body === body ? write(response, 200, prior.receipt) : write(response, 409, {});
       const action = mode;

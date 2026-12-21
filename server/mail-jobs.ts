@@ -5,6 +5,7 @@ import { cancelMailRequest, mailConfigured, mailRequest, type MailMessage, type 
 import { mailJobs } from "./schema";
 
 export type MailJobState = "pending" | "unconfirmed" | "conflict" | MailReceipt["status"];
+type MailJob = typeof mailJobs.$inferSelect;
 
 function encryptionKey() {
   return createHmac("sha256", process.env.FOLD_APP_SECRET!).update("Fold managed email payload v1").digest();
@@ -61,12 +62,9 @@ export async function retryRejectedMail(tx: FoldTransaction, key: string,
   return true;
 }
 
-async function saveReceipt(tx: FoldTransaction, job: NonNullable<Awaited<ReturnType<typeof storedMail>>>,
-  receipt: MailReceipt, allowRetry: boolean) {
-  const update = { state: receipt.status, receipt,
+function receiptUpdate(job: MailJob, receipt: MailReceipt, allowRetry: boolean) {
+  return { state: receipt.status, receipt,
     payload: allowRetry && job.responseId && ["queued", "uncertain", "rejected"].includes(receipt.status) ? job.payload : null };
-  await tx.update(mailJobs).set(update).where(eq(mailJobs.key, job.key));
-  return { ...job, ...update };
 }
 
 export async function cancelAlertMail(tx: FoldTransaction, key: string, responseId: string) {
@@ -79,13 +77,24 @@ export async function cancelAlertMail(tx: FoldTransaction, key: string, response
   const reply = cancellation.status === "missing" || cancellation.status === "unavailable"
     ? await mailRequest(key) : cancellation;
   if (reply.status === "missing" || reply.status === "unavailable" || reply.status === "conflict") return job;
-  return saveReceipt(tx, job, reply, false);
+  const update = receiptUpdate(job, reply, false);
+  await tx.update(mailJobs).set(update).where(eq(mailJobs.key, key));
+  return { ...job, ...update };
 }
 
 export async function advanceMail(tx: FoldTransaction, key: string, allowSubmit = true, firstAttempt = false) {
   const job = await storedMail(tx, key);
-  if (!job || !mailConfigured()) return job;
-  if (["accepted", "rejected", "expired", "cancelled", "conflict"].includes(job.state)) return job;
+  if (!job) return job;
+  const update = await observeMail(job, allowSubmit, firstAttempt);
+  if (!update) return job;
+  await tx.update(mailJobs).set(update).where(eq(mailJobs.key, key));
+  return { ...job, ...update };
+}
+
+export async function observeMail(job: MailJob, allowSubmit: boolean, firstAttempt: boolean):
+  Promise<Partial<Pick<MailJob, "state" | "receipt" | "payload">> | undefined> {
+  if (!mailConfigured() || ["accepted", "rejected", "expired", "cancelled", "conflict"].includes(job.state)) return;
+  const { key } = job;
   const first = job.state === "pending" || (firstAttempt && job.state === "unconfirmed");
   const canPost = allowSubmit && Boolean(job.payload) && job.expiresAt.getTime() > Date.now();
   let reply = first && canPost
@@ -96,25 +105,20 @@ export async function advanceMail(tx: FoldTransaction, key: string, allowSubmit 
   }
   if ((reply.status === "missing" && job.expiresAt.getTime() <= Date.now()) &&
       (job.state === "pending" || job.state === "unconfirmed")) reply = { status: "expired" };
-  let update: Partial<typeof mailJobs.$inferInsert>;
   switch (reply.status) {
     case "missing":
-      return job;
+      return;
     case "unavailable":
-      if (job.state === "queued" || job.state === "uncertain" || !canPost) return job;
-      update = { state: "unconfirmed" };
-      break;
+      if (job.state === "queued" || job.state === "uncertain" || !canPost) return;
+      return { state: "unconfirmed" };
     case "conflict":
-      update = { state: "conflict", payload: null };
-      break;
+      return { state: "conflict", payload: null };
     case "queued":
     case "uncertain":
     case "accepted":
     case "rejected":
     case "expired":
     case "cancelled":
-      return saveReceipt(tx, job, reply, true);
+      return receiptUpdate(job, reply, true);
   }
-  await tx.update(mailJobs).set(update).where(eq(mailJobs.key, key));
-  return { ...job, ...update };
 }
