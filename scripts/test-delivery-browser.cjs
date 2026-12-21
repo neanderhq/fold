@@ -59,7 +59,7 @@ async function resume() {
     const attempts = (await ledger()).filter(row => row.key === record.key && row.method === "POST");
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].body, attempts[1].body);
-    assert.equal((await events(record.ownerEmail, "New Fold response")).filter(item => item.key === record.key).length, 1);
+    assert.equal((await events(record.ownerEmail, "New Form Builder response")).filter(item => item.key === record.key).length, 1);
     const recoveryKey = alertKey(record.cancelResponseId);
     const cancellation = await json(await owner.request.post(record.settingsPath, {
       headers: { origin }, data: { action: "retry", responseId: record.cancelResponseId, kind: "alert" },
@@ -143,7 +143,7 @@ async function main() {
     const accountMenu = page.getByRole("button", { name: "WO Account menu for Workshop organizer", exact: true });
     await page.getByRole("button", { name: "Send verification code" }).press("Enter");
     await status.getByText("Verification required").waitFor();
-    const verify = await events(ownerEmail, "Verify your Fold alert address");
+    const verify = await events(ownerEmail, "Verify your Form Builder alert address");
     assert.equal(verify.length, 1);
     assert.match(verify[0].message.html, /expires in 15 minutes/);
     const code = verify[0].message.text.match(/\b\d{8}\b/)[0];
@@ -154,7 +154,7 @@ async function main() {
     assert.equal((await perform({ action: "alert-confirm", code })).status(), 409);
     await db.query("UPDATE response_settings SET alert = jsonb_set(alert, '{requestAt}', '0'::jsonb) WHERE form_id = $1", [form.id]);
     await json(await perform({ action: "alert-start" }));
-    const fresh = (await events(ownerEmail, "Verify your Fold alert address")).at(-1).message.text.match(/\b\d{8}\b/)[0];
+    const fresh = (await events(ownerEmail, "Verify your Form Builder alert address")).at(-1).message.text.match(/\b\d{8}\b/)[0];
     await page.reload();
     await page.getByLabel("Verification code").fill(fresh);
     await page.getByRole("button", { name: "Verify and enable alerts" }).press("Enter");
@@ -172,7 +172,7 @@ async function main() {
     assert.notEqual(current.revision, original.revision);
     revision = current.revision;
     assert.equal((await submit("")).status(), 400);
-    assert.equal((await events(ownerEmail, "New Fold response")).length, 0);
+    assert.equal((await events(ownerEmail, "New Form Builder response")).length, 0);
     const accepted = await submitAndFind();
     assert.equal(accepted.answers[consent.id], true);
     assert.deepEqual(accepted.schemaSnapshot.blocks[1], current.blocks[1]);
@@ -180,7 +180,7 @@ async function main() {
     const check = async id => json(await perform({ action: "retry", responseId: id, kind: "alert" }));
     await check(accepted.id);
     await waitFor(accepted.id, "accepted");
-    const firstAlert = (await events(ownerEmail, "New Fold response")).at(-1).message;
+    const firstAlert = (await events(ownerEmail, "New Form Builder response")).at(-1).message;
     assert.ok(firstAlert.text.includes(`/forms/${form.id}/responses?response=${accepted.id}`));
     assert.ok(!firstAlert.text.includes("Fictional private answer"));
     assert.ok(firstAlert.html.includes(`href="${origin}/forms/${form.id}/responses?response=${accepted.id}"`));
@@ -188,7 +188,7 @@ async function main() {
     assert.equal((await visitor.request.get(formPath + "/responses/" + accepted.id)).status(), 401);
     assert.equal((await other.request.get(formPath + "/responses/" + accepted.id)).status(), 404);
     await json(await perform({ action: "retry", responseId: accepted.id, kind: "alert" }), 409);
-    assert.equal((await events(ownerEmail, "New Fold response")).length, 1);
+    assert.equal((await events(ownerEmail, "New Form Builder response")).length, 1);
 
     await setMode("rejected");
     const failed = await submitAndFind("Another private response");
