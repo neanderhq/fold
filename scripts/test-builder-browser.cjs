@@ -367,7 +367,7 @@ async function answerFields(page, schema, prefix = '') {
       await card.getByRole('button', { name: 'Duplicate', exact: true }).click();
       await owner.getByRole('heading', { name: `Renamed synthetic ${size.name} (copy)`, exact: true }).waitFor();
       const forms = (await api(owner, '/api/forms')).data;
-      const copy = forms.find(item => item.draft.title === `Renamed synthetic ${size.name} (copy)`);
+      const copy = forms.records.find(item => item.title === `Renamed synthetic ${size.name} (copy)`);
       assert.equal(copy.responseCount, 0); assert.equal(copy.isPublished, false);
       passed(`${size.name}: dashboard rename, duplicate and real response counts`);
       await shot(owner, `${size.name}-dashboard`);

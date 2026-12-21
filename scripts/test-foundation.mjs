@@ -112,7 +112,7 @@ try {
     const workspace = (await request("/api/workspace", { cookie })).data;
     assert.equal(workspace.ownerId, me.user.id);
     assert.deepEqual((await request("/api/workspace", { cookie })).data, workspace);
-    assert.deepEqual((await request("/api/forms", { cookie })).data, []);
+    assert.deepEqual((await request("/api/forms", { cookie })).data, { records: [], nextCursor: null });
     const persisted = await db.query('SELECT count(*) FROM "session" WHERE user_id=$1 AND expires_at > NOW()', [me.user.id]);
     assert.equal(Number(persisted.rows[0].count), 1);
     const credential = await db.query('SELECT 1 FROM "account" WHERE user_id=$1', [me.user.id]);
@@ -194,7 +194,7 @@ try {
       await request(`${otherPath}${suffix}`, { method, cookie: owner.cookie, body, expected: 404 });
     }
     const list = (await request("/api/forms", { cookie: owner.cookie })).data;
-    assert.deepEqual(list.map((form) => form.id), [owner.form.id]);
+    assert.deepEqual(list.records.map((form) => form.id), [owner.form.id]);
   }
   for (const path of ["/api/me", "/api/workspace", "/api/forms"]) await request(path, { cookie: `${first.cookie}tampered`, expected: 401 });
   await request(`/api/forms/${second.form.id}/responses/${responseId}`, { cookie: second.cookie, expected: 404 });
