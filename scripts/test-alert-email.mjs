@@ -27,7 +27,7 @@ test("verification makes the code readable without links, tracking assets or inb
   });
   assert.match(html, new RegExp(">" + code + "</p>"));
   assert.equal(html.split(code).length, 2);
-  assert.match(html, /display:none[^>]*>Enter this code in your Fold form’s alert settings\.<\/div>/);
+  assert.match(html, /display:none[^>]*>Enter this code in your Form Builder form’s alert settings\.<\/div>/);
   assert.match(html, /The code expires in 15 minutes/);
   assert.doesNotMatch(html, /<(?:a|img|script|link)\b/);
 });
