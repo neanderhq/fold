@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gt, lte, sql } from "drizzle-orm";
 import { getDb } from "./db";
 import { resolveAuthBaseURL } from "./auth-base-url";
 import { HttpError } from "./http";
 import { identityRequest, tenantAuth } from "./managed-identity";
-import { mailConfigured } from "./managed-email";
-import { advanceMail, queueMail, recentRecoveryMail } from "./mail-jobs";
-import { session, user } from "./schema";
+import { mailConfigured, type MailMessage } from "./managed-email";
+import { observeMail, queueMail, recentRecoveryMail, storedMail } from "./mail-jobs";
+import { mailJobs, recoveryClaims, session, user } from "./schema";
 import { canRequestResetCode, requestResetCode, resetCodePattern } from "./account-links";
 
 export const RESET_CONFIRMATION = "If an account exists for that email, a reset link will be sent.";
@@ -69,19 +69,54 @@ export async function requestRecovery(email: string) {
   const account = await native.getUser(profile.nativeUid);
   if (account.disabled || account.email?.toLowerCase() !== email) return;
   const scope = "recovery:" + profile.id;
-  const key = await db.transaction(async tx => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${scope}))`);
-    const recent = await recentRecoveryMail(tx, scope);
-    if (recent) return recent;
-    const code = await requestResetCode(email);
-    if (!code) return null;
-    const link = new URL("/reset-password", resolveAuthBaseURL()!);
-    link.hash = new URLSearchParams({ token: code }).toString();
-    const key = "fold-password-reset-" + randomUUID();
-    await queueMail(tx, key, { to: email, ...resetEmail(link.href) }, new Date(Date.now() + 15 * 60_000), { scope });
-    return key;
+  const token = randomUUID();
+  const owner = eq(recoveryClaims.userId, profile.id);
+  const ownClaim = and(owner, eq(recoveryClaims.token, token));
+  const now = sql`clock_timestamp()`;
+  // Outlast normal provider deadlines and allow a later request to recover after a crash.
+  const expiresAt = sql`${now} + interval '1 minute'`;
+  const currentClaim = and(ownClaim, gt(recoveryClaims.expiresAt, now));
+  const reservation = await db.transaction(async tx => {
+    const [claim] = await tx.insert(recoveryClaims).values({ userId: profile.id, token, expiresAt })
+      .onConflictDoUpdate({ target: recoveryClaims.userId, set: { token, expiresAt },
+        setWhere: lte(recoveryClaims.expiresAt, now) }).returning({ token: recoveryClaims.token });
+    if (claim) return { key: await recentRecoveryMail(tx, scope) };
   });
-  if (key) await db.transaction(tx => advanceMail(tx, key));
+  if (!reservation) return;
+
+  try {
+    let key = reservation.key;
+    let message: MailMessage | undefined;
+    if (!key) {
+      const code = await requestResetCode(email);
+      if (!code) return;
+      const link = new URL("/reset-password", resolveAuthBaseURL()!);
+      link.hash = new URLSearchParams({ token: code }).toString();
+      message = { to: email, ...resetEmail(link.href) };
+      key = "fold-password-reset-" + randomUUID();
+    }
+    const mailKey = key;
+    const job = await db.transaction(async tx => {
+      const [claim] = await tx.update(recoveryClaims).set({ expiresAt }).where(currentClaim)
+        .returning({ token: recoveryClaims.token });
+      if (!claim) return;
+      if (message) await queueMail(tx, mailKey, message, new Date(Date.now() + 15 * 60_000), { scope });
+      const job = await storedMail(tx, mailKey);
+      if (job?.state === "pending" && job.payload && job.expiresAt.getTime() > Date.now()) {
+        // If the response is lost, reconcile this key before attempting another POST.
+        await tx.update(mailJobs).set({ state: "unconfirmed" }).where(eq(mailJobs.key, mailKey));
+      }
+      return job;
+    });
+    if (!job) return;
+    const update = await observeMail(job, true, false);
+    if (update) await db.transaction(async tx => {
+      const [claim] = await tx.delete(recoveryClaims).where(currentClaim).returning({ token: recoveryClaims.token });
+      if (claim) await tx.update(mailJobs).set(update).where(eq(mailJobs.key, mailKey));
+    });
+  } finally {
+    await db.delete(recoveryClaims).where(ownClaim);
+  }
 }
 
 export async function confirmRecovery(token: unknown, password: unknown) {
