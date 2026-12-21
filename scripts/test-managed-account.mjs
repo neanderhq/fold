@@ -168,6 +168,8 @@ async function verify() {
   assert.equal((await linkRequests()).filter(request => request.email === unrelatedEmail).length, 1);
   assert.equal(await countMailJobs(unrelatedEmail), 0);
   await linkMode("issue");
+  await db.query("INSERT INTO recovery_claims (user_id, token, expires_at) VALUES ($1, $2, now() - interval '1 second')",
+    [user.id, randomUUID()]);
   await verifyRecoveryConcurrency(unknown, unrelatedCookie);
   const message = await delivery();
   assert.deepEqual((await linkRequests()).filter(request => request.email === email), [
@@ -186,6 +188,7 @@ async function verify() {
     [email, "recovery:" + user.id])).rows;
   assert.equal(job.state, "queued");
   assert.equal(job.payload, null);
+  assert.equal((await db.query("SELECT token FROM recovery_claims WHERE user_id=$1", [user.id])).rowCount, 0);
   assert.equal(link.pathname, "/reset-password");
   assert.equal(link.search, "");
   const code = new URLSearchParams(link.hash.slice(1)).get("token");

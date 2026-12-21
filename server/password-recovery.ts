@@ -4,7 +4,7 @@ import { getDb } from "./db";
 import { resolveAuthBaseURL } from "./auth-base-url";
 import { HttpError } from "./http";
 import { identityRequest, tenantAuth } from "./managed-identity";
-import { mailConfigured } from "./managed-email";
+import { mailConfigured, type MailMessage } from "./managed-email";
 import { observeMail, queueMail, recentRecoveryMail, storedMail } from "./mail-jobs";
 import { mailJobs, recoveryClaims, session, user } from "./schema";
 import { canRequestResetCode, requestResetCode, resetCodePattern } from "./account-links";
@@ -86,7 +86,7 @@ export async function requestRecovery(email: string) {
 
   try {
     let key = reservation.key;
-    let message;
+    let message: MailMessage | undefined;
     if (!key) {
       const code = await requestResetCode(email);
       if (!code) return;
