@@ -17,8 +17,19 @@ async function request(path, method = "GET", body) {
 try {
   await request("/api/auth/sign-in/email", "POST", { email, password });
   const marker = "a6e4bb3d-cb5d-4a6d-bbda-92403facf801";
-  const forms = await request("/api/forms");
-  let form = forms.find((form) => form.draft.blocks?.some((block) => block.id === marker));
+  let form;
+  let after = null;
+  do {
+    const page = await request(after ? `/api/forms?after=${encodeURIComponent(after)}` : "/api/forms");
+    for (const { id } of page.records) {
+      const candidate = await request(`/api/forms/${id}`);
+      if (candidate.draft.blocks?.some((block) => block.id === marker)) {
+        form = candidate;
+        break;
+      }
+    }
+    after = page.nextCursor;
+  } while (!form && after);
   if (!form) {
     form = await request("/api/forms", "POST", {});
     const draft = { title: "Customer feedback — synthetic sample", description: "A demonstration form with fictional responses. Please do not enter sensitive information.", confirmation: "Thanks for helping us improve this sample experience!", blocks: [

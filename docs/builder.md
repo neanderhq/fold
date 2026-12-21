@@ -55,7 +55,8 @@ The owner API exposes the following form and response operations:
 | `POST /api/forms/:id/duplicate` | `{}`; returns a new unpublished draft, no responses |
 | `POST /api/forms/:id/archive` | `{}`; marks archived and unpublishes atomically |
 | `POST /api/forms/:id/restore` | `{}`; restores as unpublished |
-| `GET /api/forms` | Includes `archived` and each form's `responseCount` |
+| `GET /api/forms` | `{records,nextCursor}` with up to 20 summaries containing `id`, draft `title`, `isPublished`, `archived`, `createdAt`, `updatedAt`, and `responseCount`. Optional `status=active` or `status=archived`. Pass `nextCursor` as `after` with the same filter to continue. |
+| `GET /api/forms/:id` | Full draft and published schema for the owned form |
 | `GET /api/forms/:id/responses?page=1&q=...&from=YYYY-MM-DD&to=YYYY-MM-DD` | `{records,total,page,pageSize:20}`; stable descending timestamp/ID ordering |
 | `GET /api/forms/:id/responses/:responseId` | Snapshot and typed answers for this exact owned form |
 | `GET /api/forms/:id/export?q=...&from=...&to=...` | Owner-only spreadsheet-safe CSV attachment |

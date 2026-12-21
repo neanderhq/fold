@@ -6,9 +6,16 @@ export type SavedForm = {
   published: FormSchema | null;
   isPublished: boolean;
   archived: boolean;
-  responseCount?: number;
   updatedAt: string;
 };
+
+export type FormListItem = Pick<SavedForm, "id" | "archived" | "isPublished" | "updatedAt"> & {
+  title: string;
+  createdAt: string;
+  responseCount: number;
+};
+
+export type FormListPage = { records: FormListItem[]; nextCursor: string | null };
 
 export type SavedResponse = {
   id: string;
