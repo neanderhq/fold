@@ -38,8 +38,8 @@ function SignIn() {
     finally { setBusy(false); }
   }
   return <AuthShell titleId="auth-title">
-    <h1 id="auth-title" className="fold-auth-title">{register ? "Create your Fold account" : "Welcome back"}</h1>
-    <p className="fold-auth-description">{register ? "Set up a private workspace for your forms." : "Log in to your private Fold workspace."}</p>
+    <h1 id="auth-title" className="fold-auth-title">{register ? "Create your Form Builder account" : "Welcome back"}</h1>
+    <p className="fold-auth-description">{register ? "Set up a private workspace for your forms." : "Log in to your private Form Builder workspace."}</p>
     <form onSubmit={submit} className="fold-auth-form" aria-busy={busy}>
       {register && <div className="fold-auth-field"><Label htmlFor="name">Your name</Label><Input id="name" name="name" autoComplete="name" required maxLength={100} /></div>}
       <div className="fold-auth-field"><Label htmlFor="email">Email</Label><Input id="email" name="email" type="email" autoComplete="email" required maxLength={254} /></div>

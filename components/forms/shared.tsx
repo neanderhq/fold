@@ -54,7 +54,7 @@ export function OwnerShell({ children, navigation, toolbar, wide = false, confir
   }
   return <div className="fold-workspace min-h-screen text-foreground">
     <header data-ui="shell-header" className={scrollHeaderOnMobile ? "fold-header fold-header-scroll-mobile" : "fold-header"}><div className="fold-header-inner">
-      <Link href="/" className="fold-home" aria-label="Fold home" onNavigate={event => { if (confirmLeave && !confirmLeave()) event.preventDefault(); }}><FoldBrand /></Link>
+      <Link href="/" className="fold-home" aria-label="Form Builder home" onNavigate={event => { if (confirmLeave && !confirmLeave()) event.preventDefault(); }}><FoldBrand /></Link>
       {navigation || <nav aria-label="Breadcrumb" className="fold-form-nav"><span aria-current="page">My forms</span></nav>}
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger data-ui="account" disabled={busy} className="ml-auto flex min-h-11 shrink-0 items-center gap-1 rounded-md hover:bg-muted">

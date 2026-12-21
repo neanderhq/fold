@@ -29,7 +29,7 @@ export function alertEmail({ subject, instruction, action, footer }: AlertEmail)
           <td aria-hidden="true" style="padding-right:12px">
             <table role="presentation" width="26" cellspacing="0" cellpadding="0" style="border:3px solid #192b40;border-radius:4px"><tr><td height="7"></td><td width="7" style="border-left:2px solid #192b40;border-bottom:2px solid #192b40"></td></tr><tr><td colspan="2" style="padding:5px 4px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td height="5" style="border-top:2px solid #192b40;border-bottom:2px solid #192b40"></td></tr></table></td></tr></table>
           </td>
-          <td style="color:#192b40;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-1px">Fold</td>
+          <td style="color:#192b40;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-1px">Form Builder</td>
         </tr></table>
       </td></tr>
       <tr><td style="padding:40px 0 28px;overflow-wrap:anywhere">

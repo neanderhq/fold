@@ -11,7 +11,7 @@ const oldCookie = 'session=original';
 const newCookie = 'session=replacement';
 const resetUrl = origin + '/reset-password#token=' + token;
 const receipt = 'receipt.json';
-const subject = 'Reset your Fold password';
+const subject = 'Reset your Form Builder password';
 
 async function runProbe(t, {
   htmlOnly = false, failFirstSignIn = false, lateDelivery = false, recoveredOwner = 'owner', recoveredForm = 'form',

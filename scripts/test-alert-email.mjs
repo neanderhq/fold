@@ -20,8 +20,8 @@ test("alert markup escapes Unicode and HTML-like text including the action URL",
 test("verification makes the code readable without links, tracking assets or inbox preview exposure", () => {
   const code = "12345678";
   const html = alertEmail({
-    subject: "Verify your Fold alert address",
-    instruction: "Enter this code in your Fold form’s alert settings.",
+    subject: "Verify your Form Builder alert address",
+    instruction: "Enter this code in your Form Builder form’s alert settings.",
     action: { code },
     footer: "The code expires in 15 minutes.",
   });

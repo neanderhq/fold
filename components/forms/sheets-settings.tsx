@@ -17,12 +17,12 @@ export function SheetsSettings({ settings, busy, onAction }: {
   return <Card className="min-w-0 shadow-none">
     <CardHeader><CardTitle><h2 id="sheets-heading" className="text-base tracking-normal">Google Sheets</h2></CardTitle></CardHeader>
     <CardContent className="space-y-4">
-      <p className="text-sm text-muted-foreground">Send selected answers from new responses to one spreadsheet. Existing responses stay in Fold.</p>
+      <p className="text-sm text-muted-foreground">Send selected answers from new responses to one spreadsheet. Existing responses stay in Form Builder.</p>
       <div role="status" aria-label="Sheets status" className="space-y-2 text-sm">
         <p className="font-semibold">{!shareWith ? "Google Sheets sync paused" : connection ? mappingIssue ? "Mapping needs attention" : "Connected" : code ? "Verification required" : "Disconnected"}</p>
         {mappingIssue && <p className="break-words text-destructive">{mappingIssue}</p>}
       </div>
-      {!shareWith && <p className="text-sm text-muted-foreground">Neander does not provide Sheets access for this app. Responses stay in Fold and can be exported from Responses.</p>}
+      {!shareWith && <p className="text-sm text-muted-foreground">Neander does not provide Sheets access for this app. Responses stay in Form Builder and can be exported from Responses.</p>}
       {connection && <>
         <a className="inline-block break-words text-sm text-primary underline" href={`https://docs.google.com/spreadsheets/d/${connection.spreadsheetId}/edit#gid=${connection.sheetId}`} target="_blank" rel="noreferrer">{connection.title} ↗</a>
         <div className="space-y-2 text-sm">
@@ -44,7 +44,7 @@ export function SheetsSettings({ settings, busy, onAction }: {
         }}>
           <ol className="list-inside list-decimal space-y-2 text-sm text-muted-foreground">
             <li>Share your spreadsheet with <strong className="break-all text-foreground">{shareWith}</strong> as Editor.</li>
-            <li>Create a sheet named <strong className="text-foreground">Fold setup</strong>. Paste this verification code into cell A1.</li>
+            <li>Create a sheet named <strong className="text-foreground">Form Builder setup</strong>. Paste this verification code into cell A1.</li>
           </ol>
           <div className="space-y-2">
             <Label htmlFor="sheets-proof">Sheet verification code</Label>
@@ -56,7 +56,7 @@ export function SheetsSettings({ settings, busy, onAction }: {
           </div>
           <fieldset className="min-w-0 space-y-2">
             <legend className="mb-2 text-sm font-medium">Published fields to send</legend>
-            <p className="text-sm text-muted-foreground">Fold also writes the response ID and submission time in UTC.</p>
+            <p className="text-sm text-muted-foreground">Form Builder also writes the response ID and submission time in UTC.</p>
             {publishedFields.map(field => <label key={field.id} className="flex min-w-0 items-start gap-2 break-words text-sm">
               <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={selected.includes(field.id)} disabled={busy} onChange={event => {
                 setSelected(event.target.checked ? [...selected, field.id] : selected.filter(id => id !== field.id));

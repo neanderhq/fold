@@ -5,6 +5,6 @@ export function FoldBrand({ auth = false }: { auth?: boolean }) {
     <span data-ui="brand-mark" className="fold-brand-mark">
       <FileText size={auth ? 24 : 16} aria-hidden="true" />
     </span>
-    <span data-ui="brand-name">Fold</span>
+    <span data-ui="brand-name">Form Builder</span>
   </span>;
 }

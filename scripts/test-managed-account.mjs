@@ -46,7 +46,7 @@ async function signIn(nextPassword = password) {
 async function delivery() {
   for (let i = 0; i < 50; i++) {
     const messages = await (await fetch(mail + "/fixture/events")).json();
-    const item = messages.find(({ message }) => message.to.includes(email) && message.subject === "Reset your Fold password");
+    const item = messages.find(({ message }) => message.to.includes(email) && message.subject === "Reset your Form Builder password");
     if (item) return item.message;
     await delay(100);
   }

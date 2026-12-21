@@ -100,14 +100,14 @@ const alertDetails: Partial<Record<MailJobState, string>> = {
   uncertain: "Mail acceptance is unconfirmed. Neander may try again, which can result in two copies.",
   rejected: "The mail provider rejected this alert. Fix the issue before choosing Retry delivery.",
   expired: "The send window closed. You can still open the saved response.",
-  conflict: "The mail service reported a conflicting request. Fold will not submit it again.",
-  unconfirmed: "Fold could not confirm that Neander saved this request. Check its status before trying again.",
+  conflict: "The mail service reported a conflicting request. Form Builder will not submit it again.",
+  unconfirmed: "Form Builder could not confirm that Neander saved this request. Check its status before trying again.",
 };
 
 const cancellationDetails: Partial<Record<MailJobState, string>> = {
   queued: "Neander still reports this alert as queued. Check send status to try cancellation again.",
-  unconfirmed: "Fold could not confirm cancellation or that Neander saved this alert. Check send status again.",
-  rejected: "The mail provider rejected this alert. Fold won’t retry it after opt-out.",
+  unconfirmed: "Form Builder could not confirm cancellation or that Neander saved this alert. Check send status again.",
+  rejected: "The mail provider rejected this alert. Form Builder won’t retry it after opt-out.",
 };
 
 function alertOutcome(state: MailJobState, cancelling = false) {
@@ -160,7 +160,7 @@ async function dispatchSheet(formId: string, responseId: string, access: SheetsA
     }
     let detail = mappingIssue(connection, form.published);
     if (!detail && mappingIssue(connection, row.response.schemaSnapshot)) {
-      detail = "This response was collected while the selected columns were unavailable. Its answers remain in Fold.";
+      detail = "This response was collected while the selected columns were unavailable. Its answers remain in Form Builder.";
     }
     if (!detail) detail = await syncResponse(access, connection, row.response);
     const status = detail ? "failed" : "delivered";

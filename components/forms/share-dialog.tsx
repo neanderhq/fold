@@ -12,7 +12,7 @@ export function ShareDialog({ form, origin, busy, open, onOpenChange, onUnpublis
 }) {
   const [notice, setNotice] = useState("");
   const url = `${origin}/f/${form.id}`;
-  const embed = `<iframe src="${url}" title="Fold form" width="100%" height="800" style="border:0" loading="lazy"></iframe>`;
+  const embed = `<iframe src="${url}" title="Form Builder form" width="100%" height="800" style="border:0" loading="lazy"></iframe>`;
   async function copy(value: string, label: string) {
     try { await navigator.clipboard.writeText(value); setNotice(`${label} copied.`); }
     catch { setNotice(`Could not copy ${label.toLowerCase()}. Select and copy the text below instead.`); }
