@@ -28,6 +28,6 @@ export function PublicForm({ id }: { id: string }) {
   }
   return <div className="fold-public fold-form-surface" data-form-appearance={schema?.appearance ?? "classic"}><header className="fold-public-header"><FoldBrand /></header><main className="fold-public-sheet">
     {loading ? <Loading /> : success && schema ? <FormConfirmation schema={schema} /> : schema ? <FormBody schema={schema} answers={answers} onChange={setAnswers} onComplete={submit} busy={busy} error={error} /> : <div className="py-12"><h1 className="text-2xl font-semibold tracking-tight">Form unavailable</h1><div className="mt-6"><ErrorNotice message={error || "This form is not accepting responses."} /></div></div>}
-    <p className="mt-auto pt-20 text-xs text-muted-foreground">Made with Form Builder</p>
+    <p className="mt-auto pt-20 text-xs text-muted-foreground">Made with Neander Form Builder</p>
   </main></div>;
 }

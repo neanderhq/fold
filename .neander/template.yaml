@@ -1,7 +1,7 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1796554755"
 id: fold
-title: Form Builder
+title: Neander Form Builder
 description: |
   **Build forms that adapt to answers and route new responses.**
 

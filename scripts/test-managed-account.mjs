@@ -46,7 +46,7 @@ async function signIn(nextPassword = password) {
 async function delivery() {
   for (let i = 0; i < 50; i++) {
     const messages = await (await fetch(mail + "/fixture/events")).json();
-    const item = messages.find(({ message }) => message.to.includes(email) && message.subject === "Reset your Form Builder password");
+    const item = messages.find(({ message }) => message.to.includes(email) && message.subject === "Reset your Neander Form Builder password");
     if (item) return item.message;
     await delay(100);
   }
@@ -107,7 +107,7 @@ async function verifyRecoveryConcurrency(unknown, cookie) {
     assert.equal(await readFile(observed, "utf8"), previous + "completed\n".repeat(3),
       "All three recovery requests finished their recovery work before returning");
     const messages = await (await fetch(mail + "/fixture/events")).json();
-    assert.equal(messages.filter(({ message }) => message.to.includes(email) && message.subject === "Reset your Form Builder password").length, 1,
+    assert.equal(messages.filter(({ message }) => message.to.includes(email) && message.subject === "Reset your Neander Form Builder password").length, 1,
       "Overlapping recovery requests produce one logical send");
   } finally {
     await Promise.all(stages.map(stage => gate(stage, { method: "DELETE" })));

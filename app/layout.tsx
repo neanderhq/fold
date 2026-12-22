@@ -4,7 +4,7 @@ import "@fontsource/inter/600.css";
 import "./globals.css";
 import "./fold.css";
 import type { ReactNode } from "react";
-export const metadata = { title: "Form Builder — simple forms", description: "A thoughtful space for questions and answers." };
+export const metadata = { title: "Neander Form Builder — simple forms", description: "A thoughtful space for questions and answers." };
 export default function Layout({ children }: { children: ReactNode }) {
   return <html lang="en"><body>{children}</body></html>;
 }

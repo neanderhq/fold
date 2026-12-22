@@ -26,14 +26,14 @@ export function responseAlertMessage(formId: string, responseId: string, email: 
   const origin = resolveAuthBaseURL();
   if (!origin || !process.env.FOLD_APP_SECRET) return null;
   const url = new URL(`/forms/${formId}/responses?response=${responseId}`, origin);
-  const subject = "New Form Builder response";
+  const subject = "New Neander Form Builder response";
   return {
     to: email, subject,
-    text: `A form has received a new response. Sign in to Form Builder to view it:\n\n${url.href}`,
+    text: `A form has received a new response. Sign in to Neander Form Builder to view it:\n\n${url.href}`,
     html: alertEmail({
-      subject, instruction: "A form has received a new response. Sign in to Form Builder to view it.",
+      subject, instruction: "A form has received a new response. Sign in to Neander Form Builder to view it.",
       action: { label: "View response", url: url.href },
-      footer: "You enabled new-response alerts in your Form Builder form’s alert settings.",
+      footer: "You enabled new-response alerts in your Neander Form Builder form’s alert settings.",
     }),
   };
 }
@@ -70,12 +70,12 @@ export async function changeAlerts(db: FoldTransaction, form: { id: string; work
     const settings: AlertSettings = { ...current, enabled: false, requestAt: now, challenge: {
       address, digest: verifyDigest(form.id, address, code), attempts: 0, expiresAt: now + codeLifetime, mailKey,
     } };
-    const subject = "Verify your Form Builder alert address";
+    const subject = "Verify your Neander Form Builder alert address";
     await queueMail(db, mailKey, {
       to: address, subject,
-      text: `Enter this code in your Form Builder form’s alert settings: ${code}\n\nThe code expires in 15 minutes.`,
+      text: `Enter this code in your Neander Form Builder form’s alert settings: ${code}\n\nThe code expires in 15 minutes.`,
       html: alertEmail({
-        subject, instruction: "Enter this code in your Form Builder form’s alert settings.",
+        subject, instruction: "Enter this code in your Neander Form Builder form’s alert settings.",
         action: { code }, footer: "The code expires in 15 minutes.",
       }),
     }, new Date(now + codeLifetime));

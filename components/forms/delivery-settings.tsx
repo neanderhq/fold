@@ -54,7 +54,7 @@ export function DeliverySettings({ id }: { id: string }) {
       <Card className="min-w-0 shadow-none">
         <CardHeader><CardTitle><h2 id="alert-heading" className="text-base tracking-normal">Response alerts</h2></CardTitle></CardHeader>
         <CardContent aria-labelledby="alert-heading" className="space-y-4">
-          <p className="text-sm text-muted-foreground">Email the workspace owner a private response link. Answers stay in Form Builder.</p>
+          <p className="text-sm text-muted-foreground">Email the workspace owner a private response link. Answers stay in Neander Form Builder.</p>
           <div role="status" aria-label="Alert status" className="space-y-1 text-sm">
             <p><strong>{!alert.configured ? "Managed email unavailable" : alert.enabled ? "Alerts on" : alert.awaitingCode ? "Verification required" : "Alerts off"}</strong></p>
             <p className="break-all text-muted-foreground">{alert.address}</p>

@@ -1,10 +1,10 @@
-# Form Builder
+# Neander Form Builder
 
-Form Builder is a Tally-inspired form builder with a single-owner workspace. Build forms,
+Neander Form Builder is a Tally-inspired form builder with a single-owner workspace. Build forms,
 share public links or embeds, collect responses and export spreadsheet-safe CSV.
 It is an independent application; it is not affiliated with Tally.
 
-Form Builder is also an open-source [Neander](https://neander.ai) template. Selecting it
+Neander Form Builder is also an open-source [Neander](https://neander.ai) template. Selecting it
 seeds a normal project with this application and fictional examples. Neander's
 normal Publish workflow deploys the app; later edits and republication use that
 same workflow. The source is available under MIT. Neander provides the hosted runtime.
@@ -42,7 +42,7 @@ remaining responses. Keep the same date and search filters across batches.
   Google Sheets sync is paused pending managed Sheets authorization. Existing
   mappings and history remain visible, and CSV export still works.
 
-Form Builder's current scope is a single-owner workspace with public respondents. Shared
+Neander Form Builder's current scope is a single-owner workspace with public respondents. Shared
 team workspaces, uploads, payments and branching between pages are outside it.
 See [local development](docs/development.md) and [testing](docs/testing.md) for
 disposable developer fixtures.

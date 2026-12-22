@@ -16,7 +16,7 @@ const { resetEmail } = await import("../server/password-recovery.ts");
 test("recovery email uses the provided first-party link safely", () => {
   const url = 'https://fold.example.invalid/reset-password#token=fictional&test="escape"';
   const email = resetEmail(url);
-  assert.match(email.subject, /Reset your Form Builder password/);
+  assert.match(email.subject, /Reset your Neander Form Builder password/);
   assert.ok(email.text.includes(url));
   assert.ok(email.html.includes("fictional&amp;test=&quot;escape&quot;"));
   assert.match(email.text, /works once/);
