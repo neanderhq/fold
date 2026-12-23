@@ -151,6 +151,9 @@ async function main() {
     const empty = await temporaryDb("empty");
     await run(process.execPath, [migrate], { env: fixtureEnv(empty) });
     await start(empty);
+    const favicon = await fetch(new URL("/favicon.ico", origin));
+    assert.equal(favicon.status, 200);
+    assert.match(favicon.headers.get("content-type") ?? "", /^image\/(x-icon|vnd\.microsoft\.icon)\b/);
     await run(process.execPath, ["scripts/test-first-use-browser.cjs"], { env: fixtureEnv(empty) });
     await stop();
 
