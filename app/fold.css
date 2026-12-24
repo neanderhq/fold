@@ -486,3 +486,6 @@ select:is([id^="controller-"], [id^="matching-answer-"]):not([multiple]):not([si
 @media (max-width: 640px) {
   select:is([id^="controller-"], [id^="matching-answer-"]):not([multiple]):not([size]) { min-height: 44px; font-size: 16px; }
 }
+
+/* Product identity */
+.fold-brand-mark { background: #1e40af; color: #fff; }
