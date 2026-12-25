@@ -1,6 +1,6 @@
 import { verifyBrowser } from '/certification-browser/probe.mjs';
 
-export async function checkDashboard(origin, cookie, title) {
+export async function checkDashboard(origin, cookie, { title, formId, confirmation, responseCount }) {
   await verifyBrowser({ origin, cookie, scenario: 'fold-dashboard' }, async (page, check, networkErrors) => {
     const response = await page.goto('/', { waitUntil: 'load' });
     check('dashboard-navigation', response?.ok() ?? false);
@@ -10,5 +10,67 @@ export async function checkDashboard(origin, cookie, title) {
     const dashboard = page.getByRole('button', { name: 'New form', exact: true });
     check('dashboard-actions-visible', await dashboard.isVisible());
     check('dashboard-requests-succeeded', networkErrors() === 0);
+
+    const publicPath = `/api/public/forms/${formId}`;
+    let submissionRequests = 0;
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url() === origin + publicPath) submissionRequests++;
+    });
+    const initialCount = await responseCount();
+    await page.getByRole('link', { name: title, exact: true }).click();
+    const confirmationInput = page.getByLabel('Confirmation message', { exact: true });
+    await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+
+    const view = page.getByRole('group', { name: 'Builder view', exact: true });
+    const preview = page.getByRole('region', { name: 'Draft preview', exact: true });
+    const status = preview.getByRole('status');
+    const testSubmission = preview.getByRole('button', { name: 'Test submission', exact: true });
+    const name = 'Fictional reviewer';
+    const saved = 'Your response has been saved.';
+    const previewOnly = 'Preview only — no response was stored.';
+    const sampleLabel = 'Sample confirmation';
+
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Preview', exact: true }).click();
+    await preview.getByRole('textbox', { name: /^Your name/ }).fill(name);
+    await preview.getByRole('radio', { name: '5', exact: true }).click();
+    await testSubmission.click();
+    await status.getByText(previewOnly, { exact: true }).waitFor();
+    const sample = status.locator('figure').filter({ hasText: sampleLabel });
+    check('custom-preview-labeled-sample', await sample.getByText(confirmation, { exact: true }).isVisible());
+    check('custom-preview-no-saved-message', await status.getByText(saved, { exact: true }).count() === 0);
+    await preview.getByRole('button', { name: 'Back to form', exact: true }).click();
+    await testSubmission.waitFor();
+    check('back-to-form-retains-answers', await preview.getByRole('textbox', { name: /^Your name/ }).inputValue() === name);
+
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Edit', exact: true }).click();
+    await confirmationInput.fill('');
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Preview', exact: true }).click();
+    await testSubmission.click();
+    await status.getByText(previewOnly, { exact: true }).waitFor();
+    check('default-preview-single-outcome',
+      await status.getByText(previewOnly, { exact: true }).count() === 1 &&
+      await status.getByText(saved, { exact: true }).count() === 0 &&
+      await status.getByText(sampleLabel, { exact: true }).count() === 0);
+    check('preview-no-submission-requests', submissionRequests === 0);
+    check('preview-response-count-unchanged', await responseCount() === initialCount);
+
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Edit', exact: true }).click();
+    await confirmationInput.fill(confirmation);
+    await page.getByRole('status', { name: 'Draft save status', exact: true })
+      .getByText('All changes saved', { exact: true }).waitFor();
+
+    await page.context().clearCookies();
+    await page.goto(`/f/${formId}`);
+    await page.getByRole('textbox', { name: /^Your name/ }).fill(name);
+    await page.getByRole('radio', { name: '5', exact: true }).click();
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    const publicStatus = page.getByRole('status');
+    await publicStatus.getByText(confirmation, { exact: true }).waitFor();
+    check('public-confirmation-shows-real-copy',
+      await publicStatus.getByRole('heading', { name: 'Thank you!', exact: true }).isVisible() &&
+      await publicStatus.getByText(previewOnly, { exact: true }).count() === 0 &&
+      await publicStatus.getByText(sampleLabel, { exact: true }).count() === 0);
+    check('public-submission-stored-once', submissionRequests === 1 && await responseCount() === initialCount + 1);
+    check('confirmation-requests-succeeded', networkErrors() === 0);
   });
 }

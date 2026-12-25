@@ -233,7 +233,8 @@ async function answerFields(page, schema, prefix = '') {
         assert.equal(await owner.locator(`[id="preview-${originalQuestionId}"]`).inputValue(), '=Synthetic, "customer"');
         await owner.getByRole('button', { name: 'Test submission', exact: true }).click();
         await previewRegion.getByRole('status').getByText('Preview only — no response was stored.', { exact: true }).waitFor();
-        await previewRegion.getByRole('status').getByText('Thanks, synthetic customer!', { exact: true }).waitFor();
+        const sample = previewRegion.getByRole('status').locator('figure').filter({ hasText: 'Sample confirmation' });
+        await sample.getByText('Thanks, synthetic customer!', { exact: true }).waitFor();
         assert.deepEqual(previewPosts, []);
         assert.equal((await api(owner, `/api/forms/${formId}/responses?page=1`)).data.total, 0);
         assert.deepEqual((await api(owner, `/api/forms/${formId}`)).data.draft, { ...form.draft, title: `Draft preview ${size.name} ${mode}` });

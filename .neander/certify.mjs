@@ -100,7 +100,8 @@ try {
 
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
     const { checkDashboard } = await import('/clone-browser.mjs');
-    await checkDashboard(origin.origin, cookie, title);
+    const responseCount = async () => (await (await app(path + '/responses?page=1')).json()).total;
+    await checkDashboard(origin.origin, cookie, { title, formId, confirmation: published.confirmation, responseCount });
   }
 
   const revisedTitle = title + ' revised';
