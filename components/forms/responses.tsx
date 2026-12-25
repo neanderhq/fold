@@ -15,7 +15,7 @@ import { ResponseSummary } from "./response-summary";
 import { ResponseRow } from "./response-row";
 
 type ResponsePage = { records: SavedResponse[]; total: number; page: number; pageSize: number };
-type CsvExport = { filters: string; path: string; part: number };
+type CsvExport = { query: string; path: string; part: number };
 
 export function Responses({ id, initialResponseId }: { id: string; initialResponseId?: string }) {
   const [result, setResult] = useState<ResponsePage>({ records: [], total: 0, page: 1, pageSize: 20 });
@@ -31,6 +31,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [view, setView] = useState("responses");
   const [exporting, setExporting] = useState(false);
+  const [includeAnswerStatus, setIncludeAnswerStatus] = useState(false);
   const [csvExport, setCsvExport] = useState<CsvExport | null>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const selectionRequest = useRef(0);
@@ -64,13 +65,14 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
     }
     catch (cause) { if (request === selectionRequest.current) setError(cause instanceof Error ? cause.message : "Could not load response."); }
   }
-  const activeFilters = new URLSearchParams(query);
-  activeFilters.delete("page");
-  const filters = activeFilters.toString();
-  const continuation = csvExport?.filters === filters ? csvExport : null;
+  const exportParams = new URLSearchParams(query);
+  exportParams.delete("page");
+  if (includeAnswerStatus) exportParams.set("answerStatus", "1");
+  const exportQuery = exportParams.toString();
+  const continuation = csvExport?.query === exportQuery ? csvExport : null;
   async function exportCsv() {
     const exportPath = `/api/forms/${id}/export`;
-    const params = new URLSearchParams(continuation ? new URL(continuation.path, location.origin).search : filters);
+    const params = new URLSearchParams(continuation ? new URL(continuation.path, location.origin).search : exportQuery);
     const part = continuation?.part ?? 1;
     let batch = Number(params.get("batch"));
     setExporting(true);
@@ -94,14 +96,29 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
       anchor.download = batch ? `fold-${id}-part-${part}.csv` : `fold-${id}.csv`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
-      setCsvExport(next ? { filters, path: next, part: part + 1 } : null);
+      setCsvExport(next ? { query: exportQuery, path: next, part: part + 1 } : null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Export failed.");
     } finally {
       setExporting(false);
     }
   }
-  return <OwnerShell navigation={<FormNav id={id} active="responses" />}><div className="mb-8 flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>{exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}</Button></div></div>
+  return <OwnerShell navigation={<FormNav id={id} active="responses" />}>
+    <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
+      <div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Label>
+          <input type="checkbox" className="size-4 accent-primary" checked={includeAnswerStatus} disabled={exporting} onChange={event => {
+            setIncludeAnswerStatus(event.target.checked);
+            setCsvExport(null);
+          }} />
+          Include answer status
+        </Label>
+        <Button variant="outline" onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>
+          {exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}
+        </Button>
+      </div>
+    </div>
     <form className="mb-8 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); filter(1); }}><div className="space-y-2"><Label htmlFor="search">Search responses</Label><Input id="search" value={search} maxLength={200} onChange={(event) => setSearch(event.target.value)} placeholder="Answers or historical labels" /></div><div className="space-y-2"><Label htmlFor="from">From (UTC)</Label><DateFilter id="from" value={from} max={to} onChange={setFrom} /></div><div className="space-y-2"><Label htmlFor="to">To (UTC)</Label><DateFilter id="to" value={to} min={from} onChange={setTo} /></div><Button>Apply filters</Button></form>
     {error && <div className="mb-6"><ErrorNotice message={error} /></div>}
     {loadError ? <div className="space-y-3">
