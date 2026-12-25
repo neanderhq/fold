@@ -20,14 +20,14 @@ test("alert markup escapes Unicode and HTML-like text including the action URL",
 test("verification makes the code readable without links, tracking assets or inbox preview exposure", () => {
   const code = "12345678";
   const html = alertEmail({
-    subject: "Verify your Fold alert address",
-    instruction: "Enter this code in your Fold form’s alert settings.",
+    subject: "Verify your Neander Form Builder alert address",
+    instruction: "Enter this code in your Neander Form Builder form’s alert settings.",
     action: { code },
     footer: "The code expires in 15 minutes.",
   });
   assert.match(html, new RegExp(">" + code + "</p>"));
   assert.equal(html.split(code).length, 2);
-  assert.match(html, /display:none[^>]*>Enter this code in your Fold form’s alert settings\.<\/div>/);
+  assert.match(html, /display:none[^>]*>Enter this code in your Neander Form Builder form’s alert settings\.<\/div>/);
   assert.match(html, /The code expires in 15 minutes/);
   assert.doesNotMatch(html, /<(?:a|img|script|link)\b/);
 });

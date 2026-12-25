@@ -6,7 +6,7 @@ export function AuthShell({ children, titleId }: { children: ReactNode; titleId:
   return <div className="fold-auth">
     <div className="fold-auth-column">
       <header className="fold-auth-branding">
-        <Link href="/" className="fold-home" aria-label="Fold home"><FoldBrand auth /></Link>
+        <Link href="/" className="fold-home" aria-label="Neander Form Builder home"><FoldBrand auth /></Link>
       </header>
       <main className="fold-auth-card" aria-labelledby={titleId}>
         <div className="fold-auth-content">{children}</div>

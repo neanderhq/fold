@@ -243,7 +243,7 @@ async function main() {
     assert.equal((await db.query("SELECT count(*)::int AS n FROM responses")).rows[0].n, 5);
     const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } }), page = await context.newPage();
     await page.goto(origin.origin);
-    assert.match(await page.title(), /Fold/);
+    assert.match(await page.title(), /Form Builder/);
     await page.getByLabel("Email", { exact: true }).fill("owner@fold.test");
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page.getByRole("button", { name: "Log in", exact: true }).click();

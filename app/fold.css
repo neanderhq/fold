@@ -104,6 +104,10 @@
 
 .fold-workspace { background: var(--fold-workspace); }
 .fold-header { position: sticky; top: 0; z-index: 30; border-bottom: 1px solid var(--border); background: var(--background); color: var(--foreground); }
+/* On short screens the wider wordmark must not cover scrolled actions. */
+@media (max-height: 640px) {
+  .fold-header { position: static; }
+}
 .fold-header-inner { display: flex; height: 55px; align-items: center; gap: 16px; padding-inline: 24px; }
 .fold-home { display: inline-flex; align-items: center; min-height: 44px; flex: none; border-radius: var(--radius-sm); }
 .fold-brand { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 600; }
