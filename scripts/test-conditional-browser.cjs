@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdirSync } = require("node:fs");
+const { mkdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { Client } = require("pg");
 const { chromium } = require("playwright");
@@ -106,6 +106,30 @@ async function main() {
     const { revision: currentRevision } = await json(await reader.request.get(publicPath));
     assert.equal((await reader.request.post(publicPath, { data: { revision: currentRevision, answers: { [controller.id]: "No", [followUp.id]: "Hidden" } } })).status(), 400);
     assert.equal((await json(await owner.request.get(`${path}/responses`))).length, 3);
+
+    const responses = await owner.newPage();
+    responses.setDefaultTimeout(12000);
+    await responses.goto(`/forms/${id}/responses`);
+    const includeStatus = responses.getByRole("checkbox", { name: "Include answer status" });
+    await includeStatus.waitFor();
+    assert.equal(await includeStatus.isChecked(), false);
+    const exportButton = responses.getByRole("button", { name: "Export CSV", exact: true });
+    await responses.getByText("Matching IDs in brackets identify the same question.", { exact: false }).waitFor();
+    assert.ok(await responses.getByRole("button", {
+      name: "Export CSV",
+      exact: true,
+      description: /Renamed questions can appear in multiple CSV columns\. Matching IDs in brackets identify the same question\./,
+    }).isVisible());
+    await includeStatus.check();
+    const [download] = await Promise.all([
+      responses.waitForEvent("download"),
+      exportButton.click(),
+    ]);
+    const csv = readFileSync(await download.path(), "utf8");
+    assert.ok(csv.includes(`"Dietary details [${followUp.id}] status"`));
+    assert.ok(csv.includes('"No","Answered","","Hidden"'));
+    assert.ok(csv.includes('"No","Answered","Earlier instructions","Answered"'));
+    await responses.close();
 
     await editor.getByRole("button", { name: "Settings for block 2", exact: true }).click();
     await editor.getByRole("button", { name: "Move block 2 up", exact: true }).click();

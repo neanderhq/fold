@@ -15,7 +15,7 @@ import { ResponseSummary } from "./response-summary";
 import { ResponseRow } from "./response-row";
 
 type ResponsePage = { records: SavedResponse[]; total: number; page: number; pageSize: number };
-type CsvExport = { filters: string; path: string; part: number };
+type CsvExport = { query: string; path: string; part: number };
 
 export function Responses({ id, initialResponseId }: { id: string; initialResponseId?: string }) {
   const exportHelpId = useId();
@@ -32,6 +32,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [view, setView] = useState("responses");
   const [exporting, setExporting] = useState(false);
+  const [includeAnswerStatus, setIncludeAnswerStatus] = useState(false);
   const [csvExport, setCsvExport] = useState<CsvExport | null>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const selectionRequest = useRef(0);
@@ -65,13 +66,14 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
     }
     catch (cause) { if (request === selectionRequest.current) setError(cause instanceof Error ? cause.message : "Could not load response."); }
   }
-  const activeFilters = new URLSearchParams(query);
-  activeFilters.delete("page");
-  const filters = activeFilters.toString();
-  const continuation = csvExport?.filters === filters ? csvExport : null;
+  const exportParams = new URLSearchParams(query);
+  exportParams.delete("page");
+  if (includeAnswerStatus) exportParams.set("answerStatus", "1");
+  const exportQuery = exportParams.toString();
+  const continuation = csvExport?.query === exportQuery ? csvExport : null;
   async function exportCsv() {
     const exportPath = `/api/forms/${id}/export`;
-    const params = new URLSearchParams(continuation ? new URL(continuation.path, location.origin).search : filters);
+    const params = new URLSearchParams(continuation ? new URL(continuation.path, location.origin).search : exportQuery);
     const part = continuation?.part ?? 1;
     let batch = Number(params.get("batch"));
     setExporting(true);
@@ -95,7 +97,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
       anchor.download = batch ? `fold-${id}-part-${part}.csv` : `fold-${id}.csv`;
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 0);
-      setCsvExport(next ? { filters, path: next, part: part + 1 } : null);
+      setCsvExport(next ? { query: exportQuery, path: next, part: part + 1 } : null);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Export failed.");
     } finally {
@@ -109,7 +111,18 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
         <p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p>
       </div>
       <div className="flex max-w-sm flex-col items-start gap-2">
-        <Button variant="outline" aria-describedby={exportHelpId} onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>{exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}</Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Label>
+            <input type="checkbox" className="size-4 accent-primary" checked={includeAnswerStatus} disabled={exporting} onChange={event => {
+              setIncludeAnswerStatus(event.target.checked);
+              setCsvExport(null);
+            }} />
+            Include answer status
+          </Label>
+          <Button variant="outline" aria-describedby={exportHelpId} onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>
+            {exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}
+          </Button>
+        </div>
         <p id={exportHelpId} className="text-sm text-muted-foreground">
           Renamed questions can appear in multiple CSV columns. Matching IDs in brackets identify the same question.
           If a cell is blank, check the column with the wording shown when that response was submitted.

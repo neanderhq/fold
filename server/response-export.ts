@@ -9,7 +9,12 @@ const maxCells = 500_000;
 const maxBytes = 16 * 1024 * 1024;
 const sizeError = "This export is too large. Narrow the date range or search filter, or request a smaller CSV batch.";
 
-export async function exportResponses(db: ReturnType<typeof getDb>, filters: SQL | undefined, batch?: { limit: number; after?: string }) {
+export async function exportResponses(
+  db: ReturnType<typeof getDb>,
+  filters: SQL | undefined,
+  batch?: { limit: number; after?: string },
+  includeAnswerStatus = false,
+) {
   const scope = batch?.after ? and(filters, lt(responses.id, batch.after)) : filters;
   const limit = batch?.limit ?? maxRows;
   const order = batch ? sql` order by ${responses.id} desc` : sql.empty();
@@ -37,9 +42,12 @@ export async function exportResponses(db: ReturnType<typeof getDb>, filters: SQL
       )) as fields(block)
       where block->>'type' not in ('heading', 'description')
     `);
-    const cells = (totals.count + 1) * (history.columns + 3);
+    const statusCells = includeAnswerStatus ? (totals.count + 1) * history.columns : 0;
+    const cells = (totals.count + 1) * (history.columns + 3) + statusCells;
     // Allow for escaping, separators, fixed metadata, the header and the BOM.
-    const csvBytes = payloadBytes * 2 + cells * 8 + totals.count * 64 + 64;
+    // Status columns repeat escaped headings and add a bounded label to each row.
+    const statusBytes = includeAnswerStatus ? payloadBytes * 2 + statusCells * 32 : 0;
+    const csvBytes = payloadBytes * 2 + cells * 8 + totals.count * 64 + 64 + statusBytes;
     if (cells > maxCells || csvBytes > maxBytes) throw new HttpError(400, sizeError, "EXPORT_SIZE");
 
     const sort = batch ? [desc(responses.id)] : [desc(responses.createdAt), desc(responses.id)];
@@ -51,7 +59,7 @@ export async function exportResponses(db: ReturnType<typeof getDb>, filters: SQL
     return { records, next: more ? last : undefined };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 
-  const rows = responseCsvRows(records.map(record => ({ ...record, createdAt: record.createdAt.toISOString() })));
+  const rows = responseCsvRows(records.map(record => ({ ...record, createdAt: record.createdAt.toISOString() })), includeAnswerStatus);
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {

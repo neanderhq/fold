@@ -63,6 +63,67 @@ async function getSession(sessionCookie) {
   return (await app('/api/auth/get-session', 200, 'GET', undefined, sessionCookie)).json();
 }
 
+async function checkResponseExport(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const attendance = { id: randomUUID(), type: 'single_choice', label: 'Attending?', required: true, options: ['Yes', 'No'] };
+  const meal = { id: randomUUID(), type: 'short_text', label: 'Meal preference', required: false, followUp: { controllerId: attendance.id, equals: 'Yes' } };
+
+  async function publish(blocks) {
+    await app(path, 200, 'PATCH', { title, blocks });
+    await app(path + '/publish', 200, 'POST', {});
+    const { revision } = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+    assert.ok(revision, 'Published response fixture has a revision');
+    return revision;
+  }
+  const previous = await publish([attendance]);
+  await app(publicPath, 201, 'POST', { revision: previous, answers: { [attendance.id]: 'Yes' } }, null);
+  const current = await publish([attendance, meal]);
+  for (const answer of ['No', 'Yes']) {
+    await app(publicPath, 201, 'POST', { revision: current, answers: { [attendance.id]: answer } }, null);
+  }
+
+  const readCsv = async query => {
+    const csv = await (await app(path + '/export' + query)).text();
+    const [header, ...rows] = csv.trimEnd().split('\r\n');
+    assert.equal(rows.length, 3, 'CSV includes all three staged responses');
+    return { header, rows };
+  };
+  const normal = await readCsv('');
+  const heading = `"Meal preference [${meal.id}]"`;
+  assert.ok(normal.header.endsWith(heading) && normal.rows.every(row => row.endsWith(',""')),
+    'Default CSV retains the historical heading and blank meal answers');
+  const detailed = await readCsv('?answerStatus=1');
+  assert.ok(detailed.header.endsWith(`${heading},"Meal preference [${meal.id}] status"`), 'Opt-in CSV includes a meal status column');
+  assert.deepEqual(detailed.rows.map(row => row.split(',').slice(-4).join(',')).sort(), [
+    '"No","Answered","","Hidden"',
+    '"Yes","Answered","","Absent from version"',
+    '"Yes","Answered","","Visible unanswered"',
+  ], 'Staged CSV distinguishes hidden, visible unanswered and absent from the form version');
+}
+
+async function checkHistoricalResponseExport(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const guestCount = { id: randomUUID(), type: 'number', label: 'Guest count', required: true };
+  const sameLabel = { ...guestCount, id: randomUUID(), label: 'Number of guests' };
+
+  await app(path, 200, 'PATCH', { title, blocks: [guestCount] });
+  await app(path + '/publish', 200, 'POST', {});
+  const published = await (await app(publicPath)).json();
+  await app(publicPath, 201, 'POST', { revision: published.revision, answers: { [guestCount.id]: 2 } }, null);
+
+  await app(path, 200, 'PATCH', { title, blocks: [{ ...guestCount, label: 'Number of guests' }, sameLabel] });
+  const stillPublished = await (await app(publicPath)).json();
+  assert.equal(stillPublished.blocks[0].label, 'Guest count', 'Saved question wording stays private');
+  await app(path + '/publish', 200, 'POST', {});
+  const republished = await (await app(publicPath)).json();
+  await app(publicPath, 201, 'POST', { revision: republished.revision, answers: { [guestCount.id]: 3, [sameLabel.id]: 4 } }, null);
+
+  const { checkResponsesExport } = await import('/clone-browser.mjs');
+  await checkResponsesExport(origin.origin, cookie, { title, formId, questionId: guestCount.id, otherQuestionId: sameLabel.id });
+}
+
 const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
@@ -78,6 +139,7 @@ cookie = originalCookie;
 assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
+let browserFormId;
 let emailId;
 let replacementPassword;
 let journeyPassed = false;
@@ -91,12 +153,7 @@ try {
   const path = `/api/forms/${formId}`;
   const publicPath = `/api/public/forms/${formId}`;
   const title = 'Staging feedback ' + randomUUID();
-  // The staging runner mounts /certification-browser/probe.mjs for this profile.
-  const browserProfile = process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE;
-  const guestCount = { id: randomUUID(), type: 'number', label: 'Guest count', required: true };
-  const sameLabel = { ...guestCount, id: randomUUID(), label: 'Number of guests' };
   await app(path + '/rename', 200, 'POST', { title });
-  if (browserProfile) await app(path, 200, 'PATCH', { title, blocks: [guestCount] });
   await app(path + '/publish', 200, 'POST', {});
   const published = await (await app(publicPath)).json();
   assert.equal(published.title, title);
@@ -104,25 +161,21 @@ try {
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
-  if (browserProfile) {
-    await app(publicPath, 201, 'POST', { revision: published.revision, answers: { [guestCount.id]: 2 } }, null);
-  }
-
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
-  if (browserProfile) {
-    await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [{ ...guestCount, label: 'Number of guests' }, sameLabel] });
-  }
   const stillPublished = await (await app(publicPath)).json();
   assert.equal(stillPublished.title, title, 'Saved edits stay private');
-  if (browserProfile) assert.equal(stillPublished.blocks[0].label, 'Guest count');
   await app(path + '/publish', 200, 'POST', {});
   const republished = await (await app(publicPath)).json();
   assert.equal(republished.title, revisedTitle, 'The owner can republish');
-  if (browserProfile) {
-    await app(publicPath, 201, 'POST', { revision: republished.revision, answers: { [guestCount.id]: 3, [sameLabel.id]: 4 } }, null);
-    const { checkResponsesExport } = await import('/clone-browser.mjs');
-    await checkResponsesExport(origin.origin, cookie, { title: revisedTitle, formId, questionId: guestCount.id, otherQuestionId: sameLabel.id });
+  await checkResponseExport(formId, revisedTitle);
+
+  // The staging runner mounts /certification-browser/probe.mjs for this profile.
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    const browserForm = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(browserForm.id && browserForm.id !== formId, 'Historical exports use a separate form');
+    browserFormId = browserForm.id;
+    await checkHistoricalResponseExport(browserFormId, 'Staging guest count ' + randomUUID());
   }
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
@@ -161,7 +214,11 @@ try {
         if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
           cookie = await signInOwner(replacementPassword, user.id, originalCookie);
         }
-        await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+        try {
+          await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+        } finally {
+          if (browserFormId) await app(`/api/forms/${browserFormId}/archive`, 200, 'POST', {});
+        }
       }
     } finally {
       await app('/api/auth/sign-out', 200, 'POST', {});
