@@ -178,4 +178,28 @@ export function parseAnswers(value: unknown, schema: FormSchema): Answers {
   }
   return Object.fromEntries(entries);
 }
+
+export function savedAnswerStatus(blocks: FormBlock[], index: number, answers: Answers) {
+  const block = blocks[index];
+  const answer = Object.hasOwn(answers, block.id) ? answers[block.id] : undefined;
+  try {
+    if (block.followUp) {
+      const rule = block.followUp;
+      const controller = followUpControllers(blocks, index).find(item => item.id === rule.controllerId);
+      if (!controller?.options?.includes(rule.equals) || !Object.hasOwn(answers, controller.id)) {
+        return "Indeterminate";
+      }
+      parseAnswer(answers[controller.id], controller);
+      if (!isBlockVisible(block, answers)) return answer === undefined ? "Hidden" : "Indeterminate";
+    }
+    const parsed = parseAnswer(answer, block);
+    return parsed === "" || parsed === false || (Array.isArray(parsed) && parsed.length === 0)
+      ? "Visible unanswered"
+      : "Answered";
+  } catch (cause) {
+    if (!(cause instanceof InputError)) throw cause;
+    return "Indeterminate";
+  }
+}
+
 export function answerText(value: Answer | undefined): string { return Array.isArray(value) ? value.join("; ") : value === undefined ? "" : String(value); }
