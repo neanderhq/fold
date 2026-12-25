@@ -91,6 +91,7 @@ try {
   const path = `/api/forms/${formId}`;
   const publicPath = `/api/public/forms/${formId}`;
   const title = 'Staging feedback ' + randomUUID();
+  // The staging runner mounts /certification-browser/probe.mjs for this profile.
   const browserProfile = process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE;
   const guestCount = { id: randomUUID(), type: 'number', label: 'Guest count', required: true };
   const sameLabel = { ...guestCount, id: randomUUID(), label: 'Number of guests' };
