@@ -1,5 +1,5 @@
 import { and, desc, lt, sql, type SQL } from "drizzle-orm";
-import { responseCsvRows } from "../lib/response-csv";
+import { responseCsvRows, type CsvHeadings } from "../lib/response-csv";
 import type { getDb } from "./db";
 import { HttpError } from "./http";
 import { responses } from "./schema";
@@ -14,6 +14,7 @@ export async function exportResponses(
   filters: SQL | undefined,
   batch?: { limit: number; after?: string },
   includeAnswerStatus = false,
+  headings: CsvHeadings = "full-id",
 ) {
   const scope = batch?.after ? and(filters, lt(responses.id, batch.after)) : filters;
   const limit = batch?.limit ?? maxRows;
@@ -59,7 +60,7 @@ export async function exportResponses(
     return { records, next: more ? last : undefined };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 
-  const rows = responseCsvRows(records.map(record => ({ ...record, createdAt: record.createdAt.toISOString() })), includeAnswerStatus);
+  const rows = responseCsvRows(records.map(record => ({ ...record, createdAt: record.createdAt.toISOString() })), includeAnswerStatus, headings);
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {

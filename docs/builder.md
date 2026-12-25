@@ -67,6 +67,8 @@ The response screen separately reads the existing unfiltered paginated total. Ze
 
 CSV exports all matching pages, up to 10,000 responses per export. Above that, narrow the date range. CSV uses UTF-8 BOM, CRLF row separators and quoted cells with doubled embedded quotes, preserving newlines and commas. Formula-like prefixes (`=`, `+`, `-`, `@`, including leading whitespace/control characters) and leading tab/CR/LF get an apostrophe prefix. Headers include stable block IDs, and edited historical labels get distinct columns rather than being overwritten. Each row also records its snapshot form title. This deliberately represents numbers as safe quoted spreadsheet text where necessary. No desktop spreadsheet application was executed by the automated checks.
 
+Choose **Readable CSV headings** or pass `headings=readable` to use question labels with numeric suffixes where headings collide. Suffixes are assigned within each downloaded file. Use the default full-ID headings to match question identities across different exports or batch parts.
+
 ## Fictional template data
 
 `pnpm db:seed` initializes fictional owner/form/response examples in an explicitly

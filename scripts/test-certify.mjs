@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -15,7 +16,7 @@ const subject = 'Reset your Neander Form Builder password';
 
 async function runProbe(t, {
   htmlOnly = false, failFirstSignIn = false, lateDelivery = false, recoveredOwner = 'owner', recoveredForm = 'form',
-  failSignOut = false,
+  failSignOut = false, browser = false,
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'fold-certify-'));
   const result = join(directory, receipt);
@@ -24,7 +25,7 @@ async function runProbe(t, {
     NEANDER_CERTIFICATION_ORIGIN: origin,
     NEANDER_CERTIFICATION_INBOX: inbox,
     NEANDER_CERTIFICATION_MAIL_TOKEN: 'fictional-mailbox-credential',
-    NEANDER_CERTIFICATION_BROWSER_PROFILE: undefined,
+    NEANDER_CERTIFICATION_BROWSER_PROFILE: browser ? 'chromium' : undefined,
   };
   const previous = Object.keys(env).map(key => [key, process.env[key]]);
   for (const [key, value] of Object.entries(env)) {
@@ -45,6 +46,9 @@ async function runProbe(t, {
   const calls = [];
   const messages = [];
   const submissions = [];
+  const guestListResponses = [];
+  let guestListRevision = 0;
+  let feedbackResponses = 0;
   let title;
   let published;
   let draftBlocks;
@@ -87,7 +91,7 @@ async function runProbe(t, {
     }
 
     assert.ok(url.origin === origin && !url.hash);
-    if (pathname !== '/api/forms/form/export') assert.equal(url.search, '');
+    if (!['/api/forms/status-form/export', '/api/forms/form/responses'].includes(pathname)) assert.equal(url.search, '');
     assert.ok(!headers.Authorization);
     const action = method + ' ' + pathname;
     calls.push(action);
@@ -107,23 +111,50 @@ async function runProbe(t, {
         return json({ user: { id: replacementPassword ? recoveredOwner : 'owner' } });
       case 'POST /api/forms':
         assert.ok(headers.Cookie === oldCookie);
-        return json({ id: 'form' }, 201);
+        if (data.starter === 'feedback') return json({ id: 'form' }, 201);
+        return json({ id: browser && !calls.includes('POST /api/forms/csv-form/archive') ? 'csv-form' : 'status-form' }, 201);
       case 'POST /api/forms/form/rename':
         title = data.title;
         return json();
-      case 'PATCH /api/forms/form':
+      case 'PATCH /api/forms/status-form':
         assert.equal(headers.Cookie, oldCookie);
-        title = data.title;
         draftBlocks = data.blocks;
         return json();
       case 'POST /api/forms/form/publish':
         published = title;
+        return json();
+      case 'POST /api/forms/status-form/publish':
         publishedBlocks = draftBlocks;
         revision++;
         return json();
       case 'GET /api/public/forms/form':
-        return json({ title: published, revision: String(revision) });
-      case 'POST /api/public/forms/form': {
+        return json({ title: published, confirmation: 'Thanks for sharing your feedback!' });
+      case 'GET /api/public/forms/status-form':
+        return json({ revision: String(revision) });
+      case 'POST /api/public/forms/form':
+        assert.ok(browser && !headers.Cookie);
+        feedbackResponses++;
+        return json({ success: true }, 201);
+      case 'GET /api/forms/form/responses':
+        assert.equal(headers.Cookie, oldCookie);
+        assert.equal(url.search, '?page=1');
+        return json({ total: feedbackResponses });
+      case 'PATCH /api/forms/csv-form':
+        assert.equal(headers.Cookie, oldCookie);
+        return json();
+      case 'POST /api/forms/csv-form/publish':
+        assert.equal(headers.Cookie, oldCookie);
+        guestListRevision++;
+        return json();
+      case 'GET /api/public/forms/csv-form':
+        assert.ok(!headers.Cookie);
+        return json({ revision: String(guestListRevision) });
+      case 'POST /api/public/forms/csv-form':
+        assert.ok(!headers.Cookie);
+        assert.equal(data.revision, String(guestListRevision));
+        guestListResponses.push(Object.values(data.answers));
+        return json({ success: true }, 201);
+      case 'POST /api/public/forms/status-form': {
         assert.ok(!headers.Cookie);
         assert.equal(data.revision, String(revision));
         const [attendance, meal] = publishedBlocks;
@@ -132,7 +163,7 @@ async function runProbe(t, {
         submissions.push({ choice, hasMeal: Boolean(meal) });
         return json({ success: true }, 201);
       }
-      case 'GET /api/forms/form/export': {
+      case 'GET /api/forms/status-form/export': {
         assert.equal(headers.Cookie, oldCookie);
         assert.deepEqual(submissions, [
           { choice: 'Yes', hasMeal: false },
@@ -172,6 +203,10 @@ async function runProbe(t, {
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
         if (replacementPassword && recoveredOwner !== 'owner') return json({}, 404);
         return json();
+      case 'POST /api/forms/status-form/archive':
+      case 'POST /api/forms/csv-form/archive':
+        assert.equal(headers.Cookie, oldCookie);
+        return json();
       case 'POST /api/auth/sign-out':
         assert.ok(headers.Cookie === oldCookie || (headers.Cookie === newCookie && recoveredOwner === 'owner'));
         return failSignOut ? json({}, 503) : json();
@@ -180,9 +215,49 @@ async function runProbe(t, {
     }
   });
 
+  if (browser) {
+    // Stand in for Playwright at the runner's module boundary. Exercise the real
+    // certification sequence and give the browser submission its normal effect.
+    const browserStub = 'data:text/javascript,' + encodeURIComponent(`
+      import assert from 'node:assert/strict';
+      export async function checkDashboard(origin, cookie, { formId, confirmation, responseCount, csvFixture }) {
+        assert.equal(cookie, ${JSON.stringify(oldCookie)});
+        assert.equal(confirmation, 'Thanks for sharing your feedback!');
+        assert.equal(csvFixture.formId, 'csv-form');
+        assert.equal(await responseCount(), 0);
+        const response = await fetch(new URL('/api/public/forms/' + formId, origin), {
+          method: 'POST', headers: { Origin: origin }, redirect: 'error',
+        });
+        assert.equal(response.status, 201);
+        assert.equal(await responseCount(), 1);
+      }
+    `);
+    const hook = registerHooks({
+      resolve(specifier, context, next) {
+        if (specifier === '/clone-browser.mjs') return { url: browserStub, shortCircuit: true };
+        return next(specifier, context);
+      },
+    });
+    t.after(() => hook.deregister());
+  }
   const probe = import(`../.neander/certify.mjs?${encodeURIComponent(t.name)}`);
-  return { probe, result, calls, messages };
+  return { probe, result, calls, messages, submissions, guestListResponses };
 }
+
+test('certifies the browser submission and both CSV fixtures in sequence', async t => {
+  const { probe, calls, submissions, guestListResponses } = await runProbe(t, { browser: true });
+  await probe;
+  assert.deepEqual(guestListResponses, [['Pat', 'Sam', 'Noon'], ['+1 "quoted"', 'Jo', 'Evening']]);
+  assert.equal(submissions.length, 3);
+  assert.deepEqual(calls.filter(call => /\/archive$|\/export$|POST \/api\/public\/forms\/form$/.test(call)), [
+    'POST /api/public/forms/form',
+    'POST /api/forms/csv-form/archive',
+    'GET /api/forms/status-form/export',
+    'GET /api/forms/status-form/export',
+    'POST /api/forms/status-form/archive',
+    'POST /api/forms/form/archive',
+  ]);
+});
 
 for (const htmlOnly of [false, true]) {
   test(`certifies reset and existing owner access from ${htmlOnly ? 'HTML' : 'plain text'} mail`, async t => {

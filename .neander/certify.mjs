@@ -63,6 +63,26 @@ async function getSession(sessionCookie) {
   return (await app('/api/auth/get-session', 200, 'GET', undefined, sessionCookie)).json();
 }
 
+async function prepareCsvFixture(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const [first, second, arrival] = [randomUUID(), randomUUID(), randomUUID()].sort();
+  const blocks = [[first, 'Name'], [second, 'Name'], [arrival, 'Arrival']].map(([id, label]) => ({
+    id, label, type: 'short_text', required: false,
+  }));
+  async function submit(version, answers) {
+    await app(path, 200, 'PATCH', { title, blocks: version });
+    await app(path + '/publish', 200, 'POST', {});
+    const { revision } = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+    await app(publicPath, 201, 'POST', { revision, answers }, null);
+  }
+  await submit(blocks, { [first]: 'Pat', [second]: 'Sam', [arrival]: 'Noon' });
+  await submit([{ ...blocks[0], label: 'Guest name' }, ...blocks.slice(1)], {
+    [first]: '+1 "quoted"', [second]: 'Jo', [arrival]: 'Evening',
+  });
+  return { formId, first, second, arrival };
+}
+
 async function checkResponseExport(formId, title) {
   const path = `/api/forms/${formId}`;
   const publicPath = `/api/public/forms/${formId}`;
@@ -140,7 +160,16 @@ try {
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
     const { checkDashboard } = await import('/clone-browser.mjs');
     const responseCount = async () => (await (await app(path + '/responses?page=1')).json()).total;
-    await checkDashboard(origin.origin, cookie, { title, formId, confirmation: published.confirmation, responseCount });
+    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(csvForm.id);
+    try {
+      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
+      await checkDashboard(origin.origin, cookie, {
+        title, formId, confirmation: published.confirmation, responseCount, csvFixture,
+      });
+    } finally {
+      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
+    }
   }
 
   const revisedTitle = title + ' revised';
@@ -148,7 +177,13 @@ try {
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
   await app(path + '/publish', 200, 'POST', {});
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, revisedTitle, 'The owner can republish');
-  await checkResponseExport(formId, revisedTitle);
+  const statusForm = await (await app('/api/forms', 201, 'POST', {})).json();
+  assert.ok(statusForm.id);
+  try {
+    await checkResponseExport(statusForm.id, 'Staging meal preferences');
+  } finally {
+    await app(`/api/forms/${statusForm.id}/archive`, 200, 'POST', {});
+  }
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });

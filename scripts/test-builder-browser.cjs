@@ -287,6 +287,7 @@ async function answerFields(page, schema, prefix = '') {
       const csvPath = path.join(output, `${size.name}-responses.csv`);
       await download.saveAs(csvPath);
       assert.ok(fs.readFileSync(csvPath, 'utf8').includes("'=Synthetic"));
+      assert.ok(fs.readFileSync(csvPath, 'utf8').split('\r\n')[0].includes(`"Your name [${originalQuestionId}]"`));
       passed(`${size.name}: search, date filters and spreadsheet-safe CSV download`);
       if (size.name === 'desktop') {
         const fixtureForm = await api(owner, '/api/forms', 'POST', {});
@@ -323,6 +324,7 @@ async function answerFields(page, schema, prefix = '') {
         await chooseDate(owner, 'To (UTC)', today);
         await owner.getByRole('button', {name: 'Apply filters', exact: true}).click();
         await owner.getByText('110 responses of 112 total', {exact: true}).waitFor();
+        await owner.getByRole('checkbox', {name: 'Readable CSV headings'}).check();
         const exported = [];
         for (const part of [1, 2, 3]) {
           const [file] = await Promise.all([
@@ -331,11 +333,12 @@ async function answerFields(page, schema, prefix = '') {
           ]);
           assert.equal(file.suggestedFilename(), `fold-${fixtureId}-part-${part}.csv`);
           const csvPart = fs.readFileSync(await file.path(), 'utf8');
+          assert.ok(csvPart.split('\r\n')[0].includes('"Broad export field 0"'));
           exported.push(...Array.from(csvPart.matchAll(/^"([0-9a-f-]{36})",/gm), match => match[1]));
         }
         assert.deepEqual(exported.sort(), expected);
         await owner.getByRole('button', {name: 'Export CSV', exact: true}).waitFor();
-        passed('desktop: a large filtered response set downloads across CSV parts');
+        passed('desktop: a large filtered response set keeps readable headings across CSV parts');
       }
       for (const [page, foreignId] of [[owner, secondId], [other, formId]]) {
         activePage = page;
