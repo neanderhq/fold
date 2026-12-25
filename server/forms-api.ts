@@ -134,7 +134,7 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
             throw new HttpError(400, "Supply only the expected form update time.");
           }
           if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== form.updatedAt.toISOString()) {
-            throw new HttpError(409, "This form changed in another tab. Reload and review the latest draft before publishing.");
+            throw new HttpError(409, "This form has changed. Reload and review the latest draft before publishing.");
           }
         } else if (!isRecord(body) || Object.keys(body).length) {
           throw new HttpError(400, "No fields are accepted for this operation.");

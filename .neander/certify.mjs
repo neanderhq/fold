@@ -98,6 +98,7 @@ try {
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
+  // The staging runner mounts /certification-browser/probe.mjs for this journey.
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
     const { checkDashboard } = await import('/clone-browser.mjs');
     await checkDashboard(origin.origin, cookie, title, formId);
