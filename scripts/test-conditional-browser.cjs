@@ -114,7 +114,7 @@ async function main() {
     await includeStatus.waitFor();
     assert.equal(await includeStatus.isChecked(), false);
     const exportButton = responses.getByRole("button", { name: "Export CSV", exact: true });
-    const exportGuide = responses.getByText("Matching IDs in brackets identify the same question.", { exact: false });
+    const exportGuide = responses.getByText("With the default headings, matching IDs in brackets identify the same question.", { exact: false });
     await exportGuide.waitFor();
     const guideId = await exportGuide.getAttribute("id");
     assert.ok(guideId);

@@ -63,6 +63,26 @@ async function getSession(sessionCookie) {
   return (await app('/api/auth/get-session', 200, 'GET', undefined, sessionCookie)).json();
 }
 
+async function prepareCsvFixture(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const [first, second, arrival] = [randomUUID(), randomUUID(), randomUUID()].sort();
+  const blocks = [[first, 'Name'], [second, 'Name'], [arrival, 'Arrival']].map(([id, label]) => ({
+    id, label, type: 'short_text', required: false,
+  }));
+  async function submit(version, answers) {
+    await app(path, 200, 'PATCH', { title, blocks: version });
+    await app(path + '/publish', 200, 'POST', {});
+    const { revision } = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+    await app(publicPath, 201, 'POST', { revision, answers }, null);
+  }
+  await submit(blocks, { [first]: 'Pat', [second]: 'Sam', [arrival]: 'Noon' });
+  await submit([{ ...blocks[0], label: 'Guest name' }, ...blocks.slice(1)], {
+    [first]: '+1 "quoted"', [second]: 'Jo', [arrival]: 'Evening',
+  });
+  return { formId, first, second, arrival };
+}
+
 async function checkResponseExport(formId, title) {
   const path = `/api/forms/${formId}`;
   const publicPath = `/api/public/forms/${formId}`;
@@ -102,7 +122,7 @@ async function checkResponseExport(formId, title) {
   ], 'Staged CSV distinguishes hidden, visible unanswered and absent from the form version');
 }
 
-async function checkHistoricalResponseExport(formId, title) {
+async function prepareHistoricalCsvFixture(formId, title) {
   const path = `/api/forms/${formId}`;
   const publicPath = `/api/public/forms/${formId}`;
   const guestCount = { id: randomUUID(), type: 'number', label: 'Guest count', required: true };
@@ -120,8 +140,7 @@ async function checkHistoricalResponseExport(formId, title) {
   const republished = await (await app(publicPath)).json();
   await app(publicPath, 201, 'POST', { revision: republished.revision, answers: { [guestCount.id]: 3, [sameLabel.id]: 4 } }, null);
 
-  const { checkResponsesExport } = await import('/clone-browser.mjs');
-  await checkResponsesExport(origin.origin, cookie, { title, formId, questionId: guestCount.id, otherQuestionId: sameLabel.id });
+  return { formId, questionId: guestCount.id, otherQuestionId: sameLabel.id };
 }
 
 const ready = await app('/ready');
@@ -139,7 +158,7 @@ cookie = originalCookie;
 assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
-let browserFormId;
+const browserFormIds = [];
 let emailId;
 let replacementPassword;
 let journeyPassed = false;
@@ -172,10 +191,17 @@ try {
 
   // The staging runner mounts /certification-browser/probe.mjs for this profile.
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
-    const browserForm = await (await app('/api/forms', 201, 'POST', {})).json();
-    assert.ok(browserForm.id && browserForm.id !== formId, 'Historical exports use a separate form');
-    browserFormId = browserForm.id;
-    await checkHistoricalResponseExport(browserFormId, 'Staging guest count ' + randomUUID());
+    for (const fixture of ['readable headings', 'historical responses']) {
+      const browserForm = await (await app('/api/forms', 201, 'POST', {})).json();
+      assert.ok(browserForm.id && browserForm.id !== formId && !browserFormIds.includes(browserForm.id),
+        `The ${fixture} fixture uses a separate form`);
+      browserFormIds.push(browserForm.id);
+    }
+    const [readableFormId, historicalFormId] = browserFormIds;
+    const csvFixture = await prepareCsvFixture(readableFormId, 'Staging guest list');
+    const historicalFixture = await prepareHistoricalCsvFixture(historicalFormId, 'Staging guest count ' + randomUUID());
+    const { checkResponsesExport } = await import('/clone-browser.mjs');
+    await checkResponsesExport(origin.origin, cookie, revisedTitle, csvFixture, historicalFixture);
   }
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
@@ -214,11 +240,11 @@ try {
         if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
           cookie = await signInOwner(replacementPassword, user.id, originalCookie);
         }
-        try {
-          await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
-        } finally {
-          if (browserFormId) await app(`/api/forms/${browserFormId}/archive`, 200, 'POST', {});
-        }
+        const archives = await Promise.allSettled(
+          [formId, ...browserFormIds].map(id => app(`/api/forms/${id}/archive`, 200, 'POST', {})),
+        );
+        const failure = archives.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
       }
     } finally {
       await app('/api/auth/sign-out', 200, 'POST', {});

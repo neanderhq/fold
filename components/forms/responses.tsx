@@ -32,6 +32,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [view, setView] = useState("responses");
   const [exporting, setExporting] = useState(false);
+  const [readableHeadings, setReadableHeadings] = useState(false);
   const [includeAnswerStatus, setIncludeAnswerStatus] = useState(false);
   const [csvExport, setCsvExport] = useState<CsvExport | null>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
@@ -68,6 +69,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   }
   const exportParams = new URLSearchParams(query);
   exportParams.delete("page");
+  if (readableHeadings) exportParams.set("headings", "readable");
   if (includeAnswerStatus) exportParams.set("answerStatus", "1");
   const exportQuery = exportParams.toString();
   const continuation = csvExport?.query === exportQuery ? csvExport : null;
@@ -112,6 +114,13 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
       </div>
       <div className="flex max-w-sm flex-col items-start gap-2">
         <div className="flex flex-wrap items-center gap-3">
+          <Label className="gap-2">
+            <input type="checkbox" className="size-4 accent-primary" checked={readableHeadings} disabled={exporting} onChange={event => {
+              setReadableHeadings(event.target.checked);
+              setCsvExport(null);
+            }} />
+            Readable CSV headings
+          </Label>
           <Label>
             <input type="checkbox" className="size-4 accent-primary" checked={includeAnswerStatus} disabled={exporting} onChange={event => {
               setIncludeAnswerStatus(event.target.checked);
@@ -124,7 +133,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
           </Button>
         </div>
         <p id={exportHelpId} className="text-sm text-muted-foreground">
-          Renamed questions can appear in multiple CSV columns. Matching IDs in brackets identify the same question.
+          Renamed questions can appear in multiple CSV columns. With the default headings, matching IDs in brackets identify the same question.
           If a cell is blank, check the column with the wording shown when that response was submitted.
         </p>
       </div>
