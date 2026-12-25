@@ -119,7 +119,41 @@ async function main() {
       const recordings = { owner: basename(await page.video().path()), respondent: basename(await visitor.video().path()) };
       writeFileSync(join(artifacts, "walkthrough.json"), JSON.stringify({ recordings, moments }, null, 2) + "\n");
     }
-    console.log("FOLD_FIRST_USE_PASSED: empty DB, shared primitives, first owner, public share, focused invalid response with no write, anonymous result, private reopen");
+
+    await page.goto("/forms/" + formId);
+    await add("Number");
+    const nights = blocks.nth(3);
+    await nights.getByLabel("Question", { exact: true }).fill("Nights");
+    const limits = nights.locator("summary").filter({ hasText: /^Number limits/ });
+    await limits.press("Enter");
+    await nights.getByLabel("Minimum", { exact: true }).fill("1");
+    assert.equal(await nights.getByLabel("Maximum", { exact: true }).inputValue(), "");
+    await limits.press("Enter");
+    await limits.getByText("Minimum 1", { exact: true }).waitFor();
+    await add("Number");
+    await blocks.nth(4).getByLabel("Question", { exact: true }).fill("Adjustment");
+
+    const preview = page.getByRole("region", { name: "Draft preview" });
+    await preview.getByLabel(/^Your question/).fill("Harbor visitor");
+    await preview.getByRole("radio", { name: "No", exact: true }).click();
+    const nightsInput = preview.getByRole("spinbutton", { name: /^Nights/ });
+    const adjustment = preview.getByRole("spinbutton", { name: /^Adjustment/ });
+    assert.equal(await nightsInput.getAttribute("min"), "1");
+    assert.equal(await nightsInput.getAttribute("max"), null);
+    assert.notEqual(await adjustment.getAttribute("required"), null);
+    assert.equal(await adjustment.getAttribute("min"), null);
+    assert.equal(await adjustment.getAttribute("max"), null);
+    await adjustment.fill("-1");
+    await nightsInput.fill("0");
+    const testSubmission = preview.getByRole("button", { name: "Test submission", exact: true });
+    await testSubmission.click();
+    await preview.getByText("Number is outside the allowed range for Nights.", { exact: true }).waitFor();
+    await nightsInput.fill("1");
+    assert.equal(await adjustment.inputValue(), "-1");
+    await testSubmission.click();
+    await preview.getByRole("heading", { name: "Thank you!", exact: true }).waitFor();
+    assert.equal(await size("responses"), 1);
+    console.log("FOLD_FIRST_USE_PASSED: empty DB, first owner, public submission, private reopen, minimum-only validation and required unbounded negative preview answer");
   } finally {
     await owner.close(); await respondent.close();
     await browser.close(); await db.end();

@@ -63,6 +63,26 @@ async function getSession(sessionCookie) {
   return (await app('/api/auth/get-session', 200, 'GET', undefined, sessionCookie)).json();
 }
 
+async function prepareCsvFixture(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const [first, second, arrival] = [randomUUID(), randomUUID(), randomUUID()].sort();
+  const blocks = [[first, 'Name'], [second, 'Name'], [arrival, 'Arrival']].map(([id, label]) => ({
+    id, label, type: 'short_text', required: false,
+  }));
+  async function submit(version, answers) {
+    await app(path, 200, 'PATCH', { title, blocks: version });
+    await app(path + '/publish', 200, 'POST', {});
+    const { revision } = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+    await app(publicPath, 201, 'POST', { revision, answers }, null);
+  }
+  await submit(blocks, { [first]: 'Pat', [second]: 'Sam', [arrival]: 'Noon' });
+  await submit([{ ...blocks[0], label: 'Guest name' }, ...blocks.slice(1)], {
+    [first]: '+1 "quoted"', [second]: 'Jo', [arrival]: 'Evening',
+  });
+  return { formId, first, second, arrival };
+}
+
 async function checkResponseExport(formId, title) {
   const path = `/api/forms/${formId}`;
   const publicPath = `/api/public/forms/${formId}`;
@@ -176,9 +196,16 @@ try {
     const { checkBuilder } = await import('/clone-browser.mjs');
     const lodging = { id: randomUUID(), type: 'single_choice', label: 'Need lodging?', options: ['Yes', 'No'], required: true };
     const nights = { id: randomUUID(), type: 'number', label: 'Nights', required: true };
-    const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: false };
+    const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: true };
     await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [lodging, nights, adjustment] });
-    await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights });
+    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(csvForm.id);
+    try {
+      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
+      await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, csvFixture });
+    } finally {
+      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
+    }
   }
 
   journeyPassed = true;
