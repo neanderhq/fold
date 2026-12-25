@@ -158,27 +158,6 @@ try {
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
-  // The staging runner mounts /certification-browser/probe.mjs for this journey.
-  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
-    // The browser stores responses. Keep them out of the CSV fixture.
-    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
-    assert.ok(browserForm.id);
-    browserFormId = browserForm.id;
-    const browserPath = `/api/forms/${browserFormId}`;
-    const browserTitle = 'Staging republish review ' + randomUUID();
-    await app(browserPath + '/rename', 200, 'POST', { title: browserTitle });
-    await app(browserPath + '/publish', 200, 'POST', {});
-    const { checkDashboard } = await import('/clone-browser.mjs');
-    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
-    assert.ok(csvForm.id);
-    try {
-      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
-      await checkDashboard(origin.origin, cookie, browserTitle, browserFormId, csvFixture);
-    } finally {
-      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
-    }
-  }
-
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
@@ -213,6 +192,30 @@ try {
   const recoveredForm = await (await app(path)).json();
   assert.ok(recoveredForm.id === formId && recoveredForm.draft.title === revisedTitle,
     'The original owner can still access the same saved form');
+
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    const { checkBuilder } = await import('/clone-browser.mjs');
+    const lodging = { id: randomUUID(), type: 'single_choice', label: 'Need lodging?', options: ['Yes', 'No'], required: true };
+    const nights = { id: randomUUID(), type: 'number', label: 'Nights', required: true };
+    const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: true };
+    await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [lodging, nights, adjustment] });
+    // The republish journey stores responses on its own form.
+    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
+    assert.ok(browserForm.id);
+    browserFormId = browserForm.id;
+    await app(`/api/forms/${browserFormId}/rename`, 200, 'POST', { title: 'Staging republish review ' + randomUUID() });
+    await app(`/api/forms/${browserFormId}/publish`, 200, 'POST', {});
+
+    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(csvForm.id);
+    try {
+      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
+      await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, republishFormId: browserFormId, csvFixture });
+    } finally {
+      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
+    }
+  }
+
   journeyPassed = true;
 } finally {
   try {
