@@ -100,7 +100,7 @@ try {
 
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
     const { checkDashboard } = await import('/clone-browser.mjs');
-    await checkDashboard(origin.origin, cookie, title);
+    await checkDashboard(origin.origin, cookie, title, formId);
   }
 
   const revisedTitle = title + ' revised';
