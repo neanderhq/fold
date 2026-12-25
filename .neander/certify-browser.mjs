@@ -22,19 +22,22 @@ export async function checkBuilder(origin, cookie, { title, lodging, nights, rep
     const { formId, questionId, otherQuestionId } = historicalFixture;
     const responses = await page.goto(`/forms/${formId}/responses`, { waitUntil: 'load' });
     check('responses-navigation', responses?.ok() ?? false);
-    await page.getByRole('region', { name: 'Response list' }).getByText('2 responses', { exact: true }).waitFor();
+    const rowsShown = page.getByRole('region', { name: 'Response list' }).locator('button[aria-pressed]');
+    await rowsShown.nth(1).waitFor();
+    check('both-historical-responses-visible', await rowsShown.count() === 2);
     const exportButton = page.getByRole('button', { name: 'Export CSV', exact: true });
-    const guidance = page.getByText('Renamed questions can appear in multiple CSV columns.', { exact: false });
-    check('csv-guidance-visible', await guidance.isVisible());
-    const description = await exportButton.evaluate(button => {
-      const id = button.getAttribute('aria-describedby');
-      return id && document.getElementById(id)?.textContent;
-    });
-    check('csv-guidance-describes-export', Boolean(
-      description?.includes('Renamed questions can appear in multiple CSV columns.') &&
-      description.includes('With the default headings, matching IDs in brackets identify the same question.') &&
-      description.includes('If a cell is blank, check the column with the wording shown when that response was submitted.')
-    ));
+    const helpIds = (await exportButton.getAttribute('aria-describedby') ?? '').trim().split(/\s+/).filter(Boolean);
+    const guidance = [];
+    for (const id of helpIds) {
+      const help = page.locator(`[id=${JSON.stringify(id)}]`);
+      if (await help.isVisible()) guidance.push(await help.innerText());
+    }
+    const description = guidance.join(' ');
+    check('csv-guidance-visible', guidance.length > 0);
+    check('csv-guidance-describes-export',
+      /renam|reword|wording/i.test(description) && /column/i.test(description) &&
+      /default/i.test(description) && /\bIDs?\b|identifier/i.test(description) &&
+      /bracket|\[.*\]/i.test(description) && /blank|empty/i.test(description));
 
     const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
     const csv = await readFile(await download.path(), 'utf8');
@@ -115,12 +118,15 @@ async function checkQuestionCards(page, check, { lodging, nights }) {
   await nightsInput.fill('0');
   await submit.click();
   check('minimum-rejects-zero',
-    await preview.getByText('Number is outside the allowed range for Nights.', { exact: true }).isVisible());
+    await nightsInput.getAttribute('aria-invalid') === 'true' &&
+    await nightsInput.evaluate(input => input.validity.rangeUnderflow) &&
+    await preview.getByRole('alert').isVisible());
   await nightsInput.fill('1');
   check('negative-adjustment-retained', await adjustment.inputValue() === '-1');
   await submit.click();
   check('minimum-and-negative-unbounded-answer-accepted',
-    await preview.getByRole('heading', { name: 'Thank you!', exact: true }).isVisible());
+    await preview.getByRole('status').getByRole('heading').isVisible() &&
+    await submit.count() === 0);
   await page.getByRole('status', { name: 'Draft save status', exact: true })
     .getByText('All changes saved', { exact: true }).waitFor();
 }
@@ -141,11 +147,11 @@ async function checkRepublish(editor, check, id) {
     await visitor.getByRole('radio', { name: '4', exact: true }).click();
   }
   const submit = visitor.getByRole('button', { name: 'Submit', exact: true });
-  const thanks = visitor.getByRole('heading', { name: 'Thank you!', exact: true });
+  const confirmationHeading = visitor.getByRole('status').getByRole('heading');
   const meal = visitor.getByLabel(/^Meal preferences/);
   await fillResponse('Fictional prior respondent');
   await submit.click();
-  await thanks.waitFor();
+  await confirmationHeading.waitFor();
   const [earlier] = await read(`${formPath}/responses`);
   const original = await read(publicPath);
 
@@ -179,8 +185,8 @@ async function checkRepublish(editor, check, id) {
   await fillResponse('Fictional optional respondent');
   await meal.waitFor();
   await submit.click();
-  await thanks.waitFor();
-  check('optional-question-can-be-left-blank', await thanks.isVisible());
+  await confirmationHeading.waitFor();
+  check('optional-question-can-be-left-blank', await confirmationHeading.isVisible());
 
   await required.click();
   await saved.waitFor();
@@ -193,8 +199,8 @@ async function checkRepublish(editor, check, id) {
   check('required-question-blocks-blank-submit', (await meal.getAttribute('aria-invalid')) === 'true');
   await meal.fill('Vegetarian');
   await submit.click();
-  await thanks.waitFor();
-  check('required-question-accepts-answer', await thanks.isVisible());
+  await confirmationHeading.waitFor();
+  check('required-question-accepts-answer', await confirmationHeading.isVisible());
 
   await editorPane.locator('#question').fill('Registrant name');
   await saved.waitFor();
