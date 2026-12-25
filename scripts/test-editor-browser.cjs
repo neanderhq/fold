@@ -107,6 +107,28 @@ let browser;
     passed('Publishing opens sharing; autosaved edits stay private until explicit republication');
 
     await page.getByRole('tab', { name: /^Questions/ }).click();
+    const liveBeforeReview = await json(await context.request.get(`/api/public/forms/${id}`));
+    await page.getByRole('button', { name: 'Add block', exact: true }).click();
+    await picker.getByRole('button', { name: 'Long text', exact: true }).click();
+    await page.locator('.fold-question.is-selected').getByLabel('Question', { exact: true }).fill('Meal preferences');
+    await saved(page);
+    const republish = page.getByRole('button', { name: 'Republish', exact: true });
+    const review = page.getByRole('alertdialog', { name: 'Review newly required questions', exact: true });
+    await republish.click();
+    await review.getByText('Meal preferences', { exact: true }).waitFor();
+    assert.equal(await review.getByRole('listitem').count(), 1);
+    assert.deepEqual(await json(await context.request.get(`/api/public/forms/${id}`)), liveBeforeReview);
+    await review.getByRole('button', { name: 'Back to editing', exact: true }).click();
+    await review.waitFor({ state: 'hidden' });
+    assert.deepEqual(await json(await context.request.get(`/api/public/forms/${id}`)), liveBeforeReview);
+    await republish.click();
+    await review.getByRole('button', { name: 'Confirm republish', exact: true }).click();
+    await sharing.waitFor();
+    const liveAfterReview = await json(await context.request.get(`/api/public/forms/${id}`));
+    assert.equal(liveAfterReview.blocks.find(block => block.label === 'Meal preferences').required, true);
+    await sharing.getByRole('button', { name: 'Close', exact: true }).click();
+    passed('Republish lists only newly required questions and keeps the live form unchanged until confirmation');
+
     for (const width of [1440, 900, 375]) {
       await page.setViewportSize({ width, height: 1000 });
       await page.screenshot({ path: `${output}/editor-${width}.png`, fullPage: true, animations: 'disabled' });

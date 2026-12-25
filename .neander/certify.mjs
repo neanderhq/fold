@@ -137,6 +137,7 @@ cookie = originalCookie;
 assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
+let browserFormId;
 let emailId;
 let replacementPassword;
 let journeyPassed = false;
@@ -198,11 +199,18 @@ try {
     const nights = { id: randomUUID(), type: 'number', label: 'Nights', required: true };
     const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: true };
     await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [lodging, nights, adjustment] });
+    // The republish journey stores responses on its own form.
+    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
+    assert.ok(browserForm.id);
+    browserFormId = browserForm.id;
+    await app(`/api/forms/${browserFormId}/rename`, 200, 'POST', { title: 'Staging republish review ' + randomUUID() });
+    await app(`/api/forms/${browserFormId}/publish`, 200, 'POST', {});
+
     const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
     assert.ok(csvForm.id);
     try {
       const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
-      await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, csvFixture });
+      await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, republishFormId: browserFormId, csvFixture });
     } finally {
       await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
     }
@@ -217,7 +225,11 @@ try {
         if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
           cookie = await signInOwner(replacementPassword, user.id, originalCookie);
         }
-        await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+        try {
+          await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+        } finally {
+          if (browserFormId) await app(`/api/forms/${browserFormId}/archive`, 200, 'POST', {});
+        }
       }
     } finally {
       await app('/api/auth/sign-out', 200, 'POST', {});

@@ -1,7 +1,8 @@
 import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { verifyBrowser } from '/certification-browser/probe.mjs';
 
-export async function checkBuilder(origin, cookie, { title, lodging, nights, csvFixture }) {
+export async function checkBuilder(origin, cookie, { title, lodging, nights, republishFormId, csvFixture }) {
   await verifyBrowser({ origin, cookie, scenario: 'fold-builder' }, async (page, check, networkErrors) => {
     const response = await page.goto('/', { waitUntil: 'load' });
     check('dashboard-navigation', response?.ok() ?? false);
@@ -13,78 +14,167 @@ export async function checkBuilder(origin, cookie, { title, lodging, nights, csv
     check('dashboard-requests-succeeded', networkErrors() === 0);
 
     await fixture.click();
-    const card = page.locator(`[data-block-id="${nights.id}"]`);
-    const cardSettings = card.getByRole('button', { name: 'Settings for block 2', exact: true });
-    await cardSettings.waitFor();
-    const visibility = card.locator('summary').filter({ hasText: /^Visibility/ });
-    const numberLimits = card.locator('summary').filter({ hasText: /^Number limits/ });
-    check('eligible-settings-visible-on-collapsed-card',
-      await cardSettings.getAttribute('aria-expanded') === 'false' &&
-      await visibility.isVisible() && await numberLimits.isVisible());
-    check('first-choice-has-no-inapplicable-settings',
-      await page.locator(`[data-block-id="${lodging.id}"] .fold-question-constraints`).count() === 0);
-
-    await cardSettings.press('Tab');
-    check('visibility-is-keyboard-focusable', await visibility.evaluate(el => el === document.activeElement));
-    await page.keyboard.press('Enter');
-    const controller = card.getByLabel('Show this question when', { exact: true });
-    await controller.selectOption(lodging.id);
-    await card.getByLabel('Answer is', { exact: true }).selectOption('Yes');
-    await visibility.press('Enter');
-    check('collapsed-visibility-shows-condition',
-      !await controller.isVisible() && await visibility.getByText('When “Need lodging?” is “Yes”', { exact: true }).isVisible());
-
-    await page.keyboard.press('Tab');
-    check('number-limits-are-keyboard-focusable', await numberLimits.evaluate(el => el === document.activeElement));
-    await page.keyboard.press('Enter');
-    const min = card.getByLabel('Minimum', { exact: true });
-    const max = card.getByLabel('Maximum', { exact: true });
-    await min.fill('1');
-    await max.fill('7');
-    await numberLimits.press('Enter');
-    check('collapsed-number-limits-show-configured-bounds',
-      !await min.isVisible() && await numberLimits.getByText('Minimum 1, Maximum 7', { exact: true }).isVisible());
-    await numberLimits.press('Enter');
-    await max.fill('');
-    check('maximum-cleared', await max.inputValue() === '');
-    await numberLimits.press('Enter');
-
-    const mobilePreview = page.getByRole('group', { name: 'Builder view', exact: true })
-      .getByRole('button', { name: 'Preview', exact: true });
-    if (await mobilePreview.isVisible()) await mobilePreview.click();
-    const preview = page.getByRole('region', { name: 'Draft preview', exact: true });
-    const nightsInput = preview.getByRole('spinbutton', { name: /^Nights/ });
-    const yes = preview.getByRole('radio', { name: 'Yes', exact: true });
-    const no = preview.getByRole('radio', { name: 'No', exact: true });
-    check('nights-hidden-before-choice', !await nightsInput.isVisible());
-    await yes.click();
-    check('yes-shows-nights', await nightsInput.isVisible());
-    await no.click();
-    check('no-hides-nights', !await nightsInput.isVisible());
-    await yes.click();
-    const submit = preview.getByRole('button', { name: 'Test submission', exact: true });
-    const adjustment = preview.getByRole('spinbutton', { name: /^Adjustment/ });
-    check('only-minimum-set-in-preview',
-      await nightsInput.getAttribute('min') === '1' && await nightsInput.getAttribute('max') === null);
-    check('adjustment-required-and-unbounded',
-      await adjustment.getAttribute('required') !== null &&
-      await adjustment.getAttribute('min') === null && await adjustment.getAttribute('max') === null);
-    await adjustment.fill('-1');
-    await nightsInput.fill('0');
-    await submit.click();
-    check('minimum-rejects-zero',
-      await preview.getByText('Number is outside the allowed range for Nights.', { exact: true }).isVisible());
-    await nightsInput.fill('1');
-    check('negative-adjustment-retained', await adjustment.inputValue() === '-1');
-    await submit.click();
-    check('minimum-and-negative-unbounded-answer-accepted',
-      await preview.getByRole('heading', { name: 'Thank you!', exact: true }).isVisible());
-    await page.getByRole('status', { name: 'Draft save status', exact: true })
-      .getByText('All changes saved', { exact: true }).waitFor();
+    await checkQuestionCards(page, check, { lodging, nights });
     check('builder-requests-succeeded', networkErrors() === 0);
     await checkCsvDownloads(page, check, csvFixture);
     check('csv-requests-succeeded', networkErrors() === 0);
+    await checkRepublish(page, check, republishFormId);
+    check('republish-requests-succeeded', networkErrors() === 0);
   });
+}
+
+async function checkQuestionCards(page, check, { lodging, nights }) {
+  const card = page.locator(`[data-block-id="${nights.id}"]`);
+  const cardSettings = card.getByRole('button', { name: 'Settings for block 2', exact: true });
+  await cardSettings.waitFor();
+  const visibility = card.locator('summary').filter({ hasText: /^Visibility/ });
+  const numberLimits = card.locator('summary').filter({ hasText: /^Number limits/ });
+  check('eligible-settings-visible-on-collapsed-card',
+    await cardSettings.getAttribute('aria-expanded') === 'false' &&
+    await visibility.isVisible() && await numberLimits.isVisible());
+  check('first-choice-has-no-inapplicable-settings',
+    await page.locator(`[data-block-id="${lodging.id}"] .fold-question-constraints`).count() === 0);
+
+  await cardSettings.press('Tab');
+  check('visibility-is-keyboard-focusable', await visibility.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Enter');
+  const controller = card.getByLabel('Show this question when', { exact: true });
+  await controller.selectOption(lodging.id);
+  await card.getByLabel('Answer is', { exact: true }).selectOption('Yes');
+  await visibility.press('Enter');
+  check('collapsed-visibility-shows-condition',
+    !await controller.isVisible() && await visibility.getByText('When “Need lodging?” is “Yes”', { exact: true }).isVisible());
+
+  await page.keyboard.press('Tab');
+  check('number-limits-are-keyboard-focusable', await numberLimits.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Enter');
+  const min = card.getByLabel('Minimum', { exact: true });
+  const max = card.getByLabel('Maximum', { exact: true });
+  await min.fill('1');
+  await max.fill('7');
+  await numberLimits.press('Enter');
+  check('collapsed-number-limits-show-configured-bounds',
+    !await min.isVisible() && await numberLimits.getByText('Minimum 1, Maximum 7', { exact: true }).isVisible());
+  await numberLimits.press('Enter');
+  await max.fill('');
+  check('maximum-cleared', await max.inputValue() === '');
+  await numberLimits.press('Enter');
+
+  const mobilePreview = page.getByRole('group', { name: 'Builder view', exact: true })
+    .getByRole('button', { name: 'Preview', exact: true });
+  if (await mobilePreview.isVisible()) await mobilePreview.click();
+  const preview = page.getByRole('region', { name: 'Draft preview', exact: true });
+  const nightsInput = preview.getByRole('spinbutton', { name: /^Nights/ });
+  const yes = preview.getByRole('radio', { name: 'Yes', exact: true });
+  const no = preview.getByRole('radio', { name: 'No', exact: true });
+  check('nights-hidden-before-choice', !await nightsInput.isVisible());
+  await yes.click();
+  check('yes-shows-nights', await nightsInput.isVisible());
+  await no.click();
+  check('no-hides-nights', !await nightsInput.isVisible());
+  await yes.click();
+  const submit = preview.getByRole('button', { name: 'Test submission', exact: true });
+  const adjustment = preview.getByRole('spinbutton', { name: /^Adjustment/ });
+  check('only-minimum-set-in-preview',
+    await nightsInput.getAttribute('min') === '1' && await nightsInput.getAttribute('max') === null);
+  check('adjustment-required-and-unbounded',
+    await adjustment.getAttribute('required') !== null &&
+    await adjustment.getAttribute('min') === null && await adjustment.getAttribute('max') === null);
+  await adjustment.fill('-1');
+  await nightsInput.fill('0');
+  await submit.click();
+  check('minimum-rejects-zero',
+    await preview.getByText('Number is outside the allowed range for Nights.', { exact: true }).isVisible());
+  await nightsInput.fill('1');
+  check('negative-adjustment-retained', await adjustment.inputValue() === '-1');
+  await submit.click();
+  check('minimum-and-negative-unbounded-answer-accepted',
+    await preview.getByRole('heading', { name: 'Thank you!', exact: true }).isVisible());
+  await page.getByRole('status', { name: 'Draft save status', exact: true })
+    .getByText('All changes saved', { exact: true }).waitFor();
+}
+
+async function checkRepublish(editor, check, id) {
+  const formPath = `/api/forms/${id}`;
+  const publicPath = `/api/public/forms/${id}`;
+  async function read(path) {
+    const result = await editor.request.get(path);
+    if (!result.ok()) throw new Error(`Certification read returned ${result.status()}`);
+    return result.json();
+  }
+  const visitor = await editor.context().newPage();
+  visitor.setDefaultTimeout(10_000);
+  async function fillResponse(name, question = 'Your name') {
+    await visitor.goto(`/f/${id}`);
+    await visitor.getByLabel(new RegExp(`^${question}`)).fill(name);
+    await visitor.getByRole('radio', { name: '4', exact: true }).click();
+  }
+  const submit = visitor.getByRole('button', { name: 'Submit', exact: true });
+  const thanks = visitor.getByRole('heading', { name: 'Thank you!', exact: true });
+  const meal = visitor.getByLabel(/^Meal preferences/);
+  await fillResponse('Fictional prior respondent');
+  await submit.click();
+  await thanks.waitFor();
+  const [earlier] = await read(`${formPath}/responses`);
+  const original = await read(publicPath);
+
+  await editor.goto(`/forms/${id}`);
+  const editorPane = editor.getByRole('region', { name: 'Form editor', exact: true });
+  const republish = editor.getByRole('button', { name: 'Republish', exact: true });
+  const review = editor.getByRole('alertdialog', { name: 'Review newly required questions', exact: true });
+  const share = editor.getByRole('dialog', { name: 'Share your form', exact: true });
+  const saved = editor.getByRole('status', { name: 'Draft save status', exact: true }).getByText('All changes saved', { exact: true });
+  async function closeShare() {
+    await share.getByRole('button', { name: 'Close', exact: true }).click();
+    await share.waitFor({ state: 'hidden' });
+  }
+  await editorPane.getByRole('button', { name: 'Add block', exact: true }).click();
+  await editor.getByRole('dialog', { name: 'Add a block', exact: true }).getByRole('button', { name: 'Long text', exact: true }).click();
+  const added = editorPane.locator('.fold-question.is-selected');
+  await added.getByLabel('Question', { exact: true }).fill('Meal preferences');
+  const required = added.getByRole('switch', { name: 'Required question', exact: true });
+  check('new-long-text-defaults-to-required', await required.isChecked());
+  await saved.waitFor();
+  await republish.click();
+  check('new-required-review-shows-question', await review.getByText('Meal preferences', { exact: true }).isVisible());
+  check('review-keeps-original-public-form', isDeepStrictEqual(await read(publicPath), original));
+  await review.getByRole('button', { name: 'Back to editing', exact: true }).click();
+  await review.waitFor({ state: 'hidden' });
+  check('cancel-keeps-original-public-form', isDeepStrictEqual(await read(publicPath), original));
+  await required.click();
+  await saved.waitFor();
+  await republish.click();
+  await closeShare();
+  await fillResponse('Fictional optional respondent');
+  await meal.waitFor();
+  await submit.click();
+  await thanks.waitFor();
+  check('optional-question-can-be-left-blank', await thanks.isVisible());
+
+  await required.click();
+  await saved.waitFor();
+  await republish.click();
+  check('optional-to-required-review-shows-question', await review.getByText('Meal preferences', { exact: true }).isVisible());
+  await review.getByRole('button', { name: 'Confirm republish', exact: true }).click();
+  await closeShare();
+  await fillResponse('Fictional required respondent');
+  await submit.click();
+  check('required-question-blocks-blank-submit', (await meal.getAttribute('aria-invalid')) === 'true');
+  await meal.fill('Vegetarian');
+  await submit.click();
+  await thanks.waitFor();
+  check('required-question-accepts-answer', await thanks.isVisible());
+
+  await editorPane.locator('#question').fill('Registrant name');
+  await saved.waitFor();
+  await republish.click();
+  await closeShare();
+  await visitor.reload();
+  await visitor.getByLabel(/^Registrant name/).waitFor();
+  check('wording-only-change-skips-review', await visitor.getByLabel(/^Registrant name/).isVisible());
+  check('earlier-response-and-schema-preserved',
+    isDeepStrictEqual(await read(`${formPath}/responses/${earlier.id}`), earlier));
+  await visitor.close();
 }
 
 async function checkCsvDownloads(page, check, { formId, first, second, arrival }) {
