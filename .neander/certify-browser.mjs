@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { verifyBrowser } from '/certification-browser/probe.mjs';
 
-export async function checkBuilder(origin, cookie, { title, lodging, nights, republishFormId, csvFixture }) {
+export async function checkBuilder(origin, cookie, { title, lodging, nights, formId, confirmation, responseCount, republishFormId, csvFixture }) {
   await verifyBrowser({ origin, cookie, scenario: 'fold-builder' }, async (page, check, networkErrors) => {
     const response = await page.goto('/', { waitUntil: 'load' });
     check('dashboard-navigation', response?.ok() ?? false);
@@ -20,6 +20,71 @@ export async function checkBuilder(origin, cookie, { title, lodging, nights, rep
     check('csv-requests-succeeded', networkErrors() === 0);
     await checkRepublish(page, check, republishFormId);
     check('republish-requests-succeeded', networkErrors() === 0);
+
+    const publicPath = `/api/public/forms/${formId}`;
+    let submissionRequests = 0;
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url() === origin + publicPath) submissionRequests++;
+    });
+    const initialCount = await responseCount();
+    await page.goto(`/forms/${formId}`);
+    const confirmationInput = page.getByLabel('Confirmation message', { exact: true });
+    await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+
+    const view = page.getByRole('group', { name: 'Builder view', exact: true });
+    const preview = page.getByRole('region', { name: 'Draft preview', exact: true });
+    const status = preview.getByRole('status').and(preview.locator('[data-submission-state="preview"]'));
+    const testSubmission = preview.getByRole('button', { name: 'Test submission', exact: true });
+    const name = 'Fictional reviewer';
+    // Verify the outcome without tying navigation to a specific success message.
+    async function checkPreviewOutcome() {
+      await status.getByRole('heading').waitFor();
+      const notice = status.locator(':scope > p');
+      const message = await notice.innerText();
+      return await notice.isVisible() && /preview|test/i.test(message) &&
+        /\b(no|not|never|nothing)\b|n['’]t\b/i.test(message) &&
+        await testSubmission.count() === 0;
+    }
+
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Preview', exact: true }).click();
+    await preview.getByRole('textbox', { name: /^Your name/ }).fill(name);
+    await preview.getByRole('radio', { name: '5', exact: true }).click();
+    await testSubmission.click();
+    check('custom-preview-single-outcome', await checkPreviewOutcome());
+    const sample = status.locator('figure');
+    const caption = sample.locator('figcaption');
+    check('custom-preview-labeled-sample', await caption.isVisible() &&
+      /sample|example|preview/i.test(await caption.innerText()) &&
+      await sample.locator('blockquote').innerText() === confirmation);
+    await preview.getByRole('button', { name: 'Back to form', exact: true }).click();
+    await testSubmission.waitFor();
+    check('back-to-form-retains-answers', await preview.getByRole('textbox', { name: /^Your name/ }).inputValue() === name);
+
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Edit', exact: true }).click();
+    await confirmationInput.fill('');
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Preview', exact: true }).click();
+    await testSubmission.click();
+    check('default-preview-single-outcome', await checkPreviewOutcome() && await sample.count() === 0);
+    check('preview-no-submission-requests', submissionRequests === 0);
+    check('preview-response-count-unchanged', await responseCount() === initialCount);
+
+    if (await view.isVisible()) await view.getByRole('button', { name: 'Edit', exact: true }).click();
+    await confirmationInput.fill(confirmation);
+    await page.getByRole('status', { name: 'Draft save status', exact: true })
+      .getByText('All changes saved', { exact: true }).waitFor();
+
+    await page.context().clearCookies();
+    await page.goto(`/f/${formId}`);
+    await page.getByRole('textbox', { name: /^Your name/ }).fill(name);
+    await page.getByRole('radio', { name: '5', exact: true }).click();
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
+    const publicStatus = page.getByRole('status').and(page.locator('[data-submission-state="submitted"]'));
+    await publicStatus.getByRole('heading').waitFor();
+    check('public-confirmation-shows-real-copy',
+      await publicStatus.locator('p').innerText() === confirmation &&
+      await publicStatus.locator('figure').count() === 0);
+    check('public-submission-stored-once', submissionRequests === 1 && await responseCount() === initialCount + 1);
+    check('confirmation-requests-succeeded', networkErrors() === 0);
   });
 }
 
@@ -84,12 +149,15 @@ async function checkQuestionCards(page, check, { lodging, nights }) {
   await nightsInput.fill('0');
   await submit.click();
   check('minimum-rejects-zero',
-    await preview.getByText('Number is outside the allowed range for Nights.', { exact: true }).isVisible());
+    await nightsInput.getAttribute('aria-invalid') === 'true' &&
+    await nightsInput.evaluate(input => input.validity.rangeUnderflow) &&
+    await preview.getByRole('alert').isVisible());
   await nightsInput.fill('1');
   check('negative-adjustment-retained', await adjustment.inputValue() === '-1');
   await submit.click();
   check('minimum-and-negative-unbounded-answer-accepted',
-    await preview.getByRole('heading', { name: 'Thank you!', exact: true }).isVisible());
+    await preview.getByRole('status').getByRole('heading').isVisible() &&
+    await submit.count() === 0);
   await page.getByRole('status', { name: 'Draft save status', exact: true })
     .getByText('All changes saved', { exact: true }).waitFor();
 }
@@ -110,11 +178,11 @@ async function checkRepublish(editor, check, id) {
     await visitor.getByRole('radio', { name: '4', exact: true }).click();
   }
   const submit = visitor.getByRole('button', { name: 'Submit', exact: true });
-  const thanks = visitor.getByRole('heading', { name: 'Thank you!', exact: true });
+  const confirmationHeading = visitor.getByRole('status').getByRole('heading');
   const meal = visitor.getByLabel(/^Meal preferences/);
   await fillResponse('Fictional prior respondent');
   await submit.click();
-  await thanks.waitFor();
+  await confirmationHeading.waitFor();
   const [earlier] = await read(`${formPath}/responses`);
   const original = await read(publicPath);
 
@@ -148,8 +216,8 @@ async function checkRepublish(editor, check, id) {
   await fillResponse('Fictional optional respondent');
   await meal.waitFor();
   await submit.click();
-  await thanks.waitFor();
-  check('optional-question-can-be-left-blank', await thanks.isVisible());
+  await confirmationHeading.waitFor();
+  check('optional-question-can-be-left-blank', await confirmationHeading.isVisible());
 
   await required.click();
   await saved.waitFor();
@@ -162,8 +230,8 @@ async function checkRepublish(editor, check, id) {
   check('required-question-blocks-blank-submit', (await meal.getAttribute('aria-invalid')) === 'true');
   await meal.fill('Vegetarian');
   await submit.click();
-  await thanks.waitFor();
-  check('required-question-accepts-answer', await thanks.isVisible());
+  await confirmationHeading.waitFor();
+  check('required-question-accepts-answer', await confirmationHeading.isVisible());
 
   await editorPane.locator('#question').fill('Registrant name');
   await saved.waitFor();

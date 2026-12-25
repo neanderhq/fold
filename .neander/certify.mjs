@@ -138,6 +138,7 @@ assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
 let browserFormId;
+let builderId;
 let emailId;
 let replacementPassword;
 let journeyPassed = false;
@@ -163,7 +164,13 @@ try {
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
   await app(path + '/publish', 200, 'POST', {});
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, revisedTitle, 'The owner can republish');
-  await checkResponseExport(formId, revisedTitle);
+  const statusForm = await (await app('/api/forms', 201, 'POST', {})).json();
+  assert.ok(statusForm.id);
+  try {
+    await checkResponseExport(statusForm.id, 'Staging meal preferences');
+  } finally {
+    await app(`/api/forms/${statusForm.id}/archive`, 200, 'POST', {});
+  }
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });
@@ -198,7 +205,13 @@ try {
     const lodging = { id: randomUUID(), type: 'single_choice', label: 'Need lodging?', options: ['Yes', 'No'], required: true };
     const nights = { id: randomUUID(), type: 'number', label: 'Nights', required: true };
     const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: true };
-    await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [lodging, nights, adjustment] });
+    // Keep the published feedback fields intact for the preview and public confirmation checks.
+    const builder = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(builder.id && builder.id !== formId);
+    builderId = builder.id;
+    const builderTitle = 'Staging builder ' + randomUUID();
+    await app(`/api/forms/${builderId}`, 200, 'PATCH', { title: builderTitle, blocks: [lodging, nights, adjustment] });
+    const responseCount = async () => (await (await app(path + '/responses?page=1')).json()).total;
     // The republish journey stores responses on its own form.
     const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
     assert.ok(browserForm.id);
@@ -210,7 +223,10 @@ try {
     assert.ok(csvForm.id);
     try {
       const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
-      await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, republishFormId: browserFormId, csvFixture });
+      await checkBuilder(origin.origin, cookie, {
+        title: builderTitle, lodging, nights, formId, confirmation: published.confirmation, responseCount,
+        republishFormId: browserFormId, csvFixture,
+      });
     } finally {
       await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
     }
@@ -225,11 +241,11 @@ try {
         if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
           cookie = await signInOwner(replacementPassword, user.id, originalCookie);
         }
-        try {
-          await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
-        } finally {
-          if (browserFormId) await app(`/api/forms/${browserFormId}/archive`, 200, 'POST', {});
-        }
+        const archives = await Promise.allSettled(
+          [formId, browserFormId, builderId].filter(Boolean).map(id => app(`/api/forms/${id}/archive`, 200, 'POST', {})),
+        );
+        const failure = archives.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
       }
     } finally {
       await app('/api/auth/sign-out', 200, 'POST', {});

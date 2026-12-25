@@ -123,7 +123,7 @@ let browser;
     assert.equal((await json(await owner.request.get(`${path}/responses?page=1`))).total, 0);
     await publicPage.getByLabel('Email address', { exact: false }).fill('alex@example.invalid');
     await publicPage.getByRole('button', { name: 'Submit', exact: true }).click();
-    await publicPage.getByRole('heading', { name: 'Thank you!', exact: true }).waitFor();
+    await publicPage.locator('[data-submission-state="submitted"]').getByRole('heading').waitFor();
     await capture(publicPage, 'confirmation-mobile');
     passed('Mobile forms report every error, focus the first answer, support keyboard stars and store only valid submissions');
 

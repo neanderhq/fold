@@ -93,11 +93,11 @@ async function main() {
     assert.equal(await details.inputValue(), "");
     await details.fill("Gluten free");
     await submit.press("Enter");
-    await page.getByRole("heading", { name: "Thank you!" }).waitFor();
+    await page.locator('[data-submission-state="submitted"]').getByRole('heading').waitFor();
     await page.reload();
     await no.press("Space");
     await submit.press("Enter");
-    await page.getByRole("heading", { name: "Thank you!" }).waitFor();
+    await page.locator('[data-submission-state="submitted"]').getByRole('heading').waitFor();
     const before = await json(await owner.request.get(`${path}/responses`));
     assert.equal(before.length, 3);
     assert.deepEqual(before.find(row => row.answers[followUp.id] === "Gluten free").schemaSnapshot.blocks[1].followUp, saved.blocks[1].followUp);
