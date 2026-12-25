@@ -63,6 +63,26 @@ async function getSession(sessionCookie) {
   return (await app('/api/auth/get-session', 200, 'GET', undefined, sessionCookie)).json();
 }
 
+async function prepareCsvFixture(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const [first, second, arrival] = [randomUUID(), randomUUID(), randomUUID()].sort();
+  const blocks = [[first, 'Name'], [second, 'Name'], [arrival, 'Arrival']].map(([id, label]) => ({
+    id, label, type: 'short_text', required: false,
+  }));
+  async function submit(version, answers) {
+    await app(path, 200, 'PATCH', { title, blocks: version });
+    await app(path + '/publish', 200, 'POST', {});
+    const { revision } = await (await app(publicPath)).json();
+    await app(publicPath, 201, 'POST', { revision, answers }, null);
+  }
+  await submit(blocks, { [first]: 'Pat', [second]: 'Sam', [arrival]: 'Noon' });
+  await submit([{ ...blocks[0], label: 'Guest name' }, ...blocks.slice(1)], {
+    [first]: '+1 "quoted"', [second]: 'Jo', [arrival]: 'Evening',
+  });
+  return { formId, first, second, arrival };
+}
+
 const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
@@ -100,7 +120,8 @@ try {
 
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
     const { checkDashboard } = await import('/clone-browser.mjs');
-    await checkDashboard(origin.origin, cookie, title);
+    const csvFixture = await prepareCsvFixture(formId, title);
+    await checkDashboard(origin.origin, cookie, title, csvFixture);
   }
 
   const revisedTitle = title + ' revised';

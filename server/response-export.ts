@@ -1,5 +1,5 @@
 import { and, desc, lt, sql, type SQL } from "drizzle-orm";
-import { responseCsvRows } from "../lib/response-csv";
+import { responseCsvRows, type CsvHeadings } from "../lib/response-csv";
 import type { getDb } from "./db";
 import { HttpError } from "./http";
 import { responses } from "./schema";
@@ -9,7 +9,12 @@ const maxCells = 500_000;
 const maxBytes = 16 * 1024 * 1024;
 const sizeError = "This export is too large. Narrow the date range or search filter, or request a smaller CSV batch.";
 
-export async function exportResponses(db: ReturnType<typeof getDb>, filters: SQL | undefined, batch?: { limit: number; after?: string }) {
+export async function exportResponses(
+  db: ReturnType<typeof getDb>,
+  filters: SQL | undefined,
+  batch?: { limit: number; after?: string },
+  headings: CsvHeadings = "full-id",
+) {
   const scope = batch?.after ? and(filters, lt(responses.id, batch.after)) : filters;
   const limit = batch?.limit ?? maxRows;
   const order = batch ? sql` order by ${responses.id} desc` : sql.empty();
@@ -51,7 +56,7 @@ export async function exportResponses(db: ReturnType<typeof getDb>, filters: SQL
     return { records, next: more ? last : undefined };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 
-  const rows = responseCsvRows(records.map(record => ({ ...record, createdAt: record.createdAt.toISOString() })));
+  const rows = responseCsvRows(records.map(record => ({ ...record, createdAt: record.createdAt.toISOString() })), headings);
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {
