@@ -73,7 +73,7 @@ async function prepareCsvFixture(formId, title) {
   async function submit(version, answers) {
     await app(path, 200, 'PATCH', { title, blocks: version });
     await app(path + '/publish', 200, 'POST', {});
-    const { revision } = await (await app(publicPath)).json();
+    const { revision } = await (await app(publicPath, 200, 'GET', undefined, null)).json();
     await app(publicPath, 201, 'POST', { revision, answers }, null);
   }
   await submit(blocks, { [first]: 'Pat', [second]: 'Sam', [arrival]: 'Noon' });
@@ -81,6 +81,45 @@ async function prepareCsvFixture(formId, title) {
     [first]: '+1 "quoted"', [second]: 'Jo', [arrival]: 'Evening',
   });
   return { formId, first, second, arrival };
+}
+
+async function checkResponseExport(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const attendance = { id: randomUUID(), type: 'single_choice', label: 'Attending?', required: true, options: ['Yes', 'No'] };
+  const meal = { id: randomUUID(), type: 'short_text', label: 'Meal preference', required: false, followUp: { controllerId: attendance.id, equals: 'Yes' } };
+
+  async function publish(blocks) {
+    await app(path, 200, 'PATCH', { title, blocks });
+    await app(path + '/publish', 200, 'POST', {});
+    const { revision } = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+    assert.ok(revision, 'Published response fixture has a revision');
+    return revision;
+  }
+  const previous = await publish([attendance]);
+  await app(publicPath, 201, 'POST', { revision: previous, answers: { [attendance.id]: 'Yes' } }, null);
+  const current = await publish([attendance, meal]);
+  for (const answer of ['No', 'Yes']) {
+    await app(publicPath, 201, 'POST', { revision: current, answers: { [attendance.id]: answer } }, null);
+  }
+
+  const readCsv = async query => {
+    const csv = await (await app(path + '/export' + query)).text();
+    const [header, ...rows] = csv.trimEnd().split('\r\n');
+    assert.equal(rows.length, 3, 'CSV includes all three staged responses');
+    return { header, rows };
+  };
+  const normal = await readCsv('');
+  const heading = `"Meal preference [${meal.id}]"`;
+  assert.ok(normal.header.endsWith(heading) && normal.rows.every(row => row.endsWith(',""')),
+    'Default CSV retains the historical heading and blank meal answers');
+  const detailed = await readCsv('?answerStatus=1');
+  assert.ok(detailed.header.endsWith(`${heading},"Meal preference [${meal.id}] status"`), 'Opt-in CSV includes a meal status column');
+  assert.deepEqual(detailed.rows.map(row => row.split(',').slice(-4).join(',')).sort(), [
+    '"No","Answered","","Hidden"',
+    '"Yes","Answered","","Absent from version"',
+    '"Yes","Answered","","Visible unanswered"',
+  ], 'Staged CSV distinguishes hidden, visible unanswered and absent from the form version');
 }
 
 const ready = await app('/ready');
@@ -120,8 +159,14 @@ try {
 
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
     const { checkDashboard } = await import('/clone-browser.mjs');
-    const csvFixture = await prepareCsvFixture(formId, title);
-    await checkDashboard(origin.origin, cookie, title, csvFixture);
+    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(csvForm.id);
+    try {
+      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
+      await checkDashboard(origin.origin, cookie, title, csvFixture);
+    } finally {
+      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
+    }
   }
 
   const revisedTitle = title + ' revised';
@@ -129,6 +174,7 @@ try {
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
   await app(path + '/publish', 200, 'POST', {});
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, revisedTitle, 'The owner can republish');
+  await checkResponseExport(formId, revisedTitle);
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });

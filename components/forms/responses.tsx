@@ -32,6 +32,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   const [view, setView] = useState("responses");
   const [exporting, setExporting] = useState(false);
   const [readableHeadings, setReadableHeadings] = useState(false);
+  const [includeAnswerStatus, setIncludeAnswerStatus] = useState(false);
   const [csvExport, setCsvExport] = useState<CsvExport | null>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const selectionRequest = useRef(0);
@@ -68,6 +69,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   const exportParams = new URLSearchParams(query);
   exportParams.delete("page");
   if (readableHeadings) exportParams.set("headings", "readable");
+  if (includeAnswerStatus) exportParams.set("answerStatus", "1");
   const exportQuery = exportParams.toString();
   const continuation = csvExport?.query === exportQuery ? csvExport : null;
   async function exportCsv() {
@@ -103,18 +105,29 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
       setExporting(false);
     }
   }
-  return <OwnerShell navigation={<FormNav id={id} active="responses" />}><div className="mb-8 flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div>
-    <div className="flex flex-wrap items-center gap-3">
-      <Label className="gap-2">
-        <input type="checkbox" className="size-4 accent-primary" checked={readableHeadings} disabled={exporting} onChange={event => {
-          setReadableHeadings(event.target.checked);
-          setCsvExport(null);
-        }} />
-        Readable CSV headings
-      </Label>
-      <Button variant="outline" onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>{exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}</Button>
+  return <OwnerShell navigation={<FormNav id={id} active="responses" />}>
+    <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
+      <div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Label className="gap-2">
+          <input type="checkbox" className="size-4 accent-primary" checked={readableHeadings} disabled={exporting} onChange={event => {
+            setReadableHeadings(event.target.checked);
+            setCsvExport(null);
+          }} />
+          Readable CSV headings
+        </Label>
+        <Label>
+          <input type="checkbox" className="size-4 accent-primary" checked={includeAnswerStatus} disabled={exporting} onChange={event => {
+            setIncludeAnswerStatus(event.target.checked);
+            setCsvExport(null);
+          }} />
+          Include answer status
+        </Label>
+        <Button variant="outline" onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>
+          {exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}
+        </Button>
+      </div>
     </div>
-  </div>
     <form className="mb-8 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); filter(1); }}><div className="space-y-2"><Label htmlFor="search">Search responses</Label><Input id="search" value={search} maxLength={200} onChange={(event) => setSearch(event.target.value)} placeholder="Answers or historical labels" /></div><div className="space-y-2"><Label htmlFor="from">From (UTC)</Label><DateFilter id="from" value={from} max={to} onChange={setFrom} /></div><div className="space-y-2"><Label htmlFor="to">To (UTC)</Label><DateFilter id="to" value={to} min={from} onChange={setTo} /></div><Button>Apply filters</Button></form>
     {error && <div className="mb-6"><ErrorNotice message={error} /></div>}
     {loadError ? <div className="space-y-3">

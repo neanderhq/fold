@@ -4,6 +4,7 @@ import { require as requireTsx } from "tsx/cjs/api";
 
 const { and, eq, gte, lt, sql } = requireTsx("drizzle-orm", import.meta.url);
 const { PgDialect } = requireTsx("drizzle-orm/pg-core", import.meta.url);
+const { parseAnswers, parseSchema } = requireTsx("../lib/form-schema.ts", import.meta.url);
 const { exportResponses } = requireTsx("../server/response-export.ts", import.meta.url);
 const { responses } = requireTsx("../server/schema.ts", import.meta.url);
 
@@ -114,6 +115,17 @@ test("export rejects more than 10,000 matches before inspecting historical colum
   assert.deepEqual(calls, ["payload budget"]);
 });
 
+test("opt-in answer status columns count toward the export size limits", async () => {
+  for (const fixture of [
+    { count: 1_000, bytes: 100_000, columns: 250 },
+    { count: 100, bytes: 5 * 1024 * 1024, columns: 1 },
+  ]) {
+    const { db, calls } = exportFixture(fixture);
+    await assert.rejects(exportResponses(db, filters, undefined, true), { status: 400, code: "EXPORT_SIZE" });
+    assert.deepEqual(calls, ["payload budget", "column budget"]);
+  }
+});
+
 test("export streams historical columns and spreadsheet-safe answers within budget", async () => {
   const id = "00000000-0000-4000-8000-000000000002";
   const question = { id, type: "short_text", label: "Old label", required: false };
@@ -170,7 +182,7 @@ test("readable headings preserve duplicate and historical answers and escape spr
   ];
   async function exportFixtureRows(rows, headings) {
     const { db } = exportFixture({ count: rows.length, bytes: 2_000, records: rows });
-    const { body } = await exportResponses(db, filters, undefined, headings);
+    const { body } = await exportResponses(db, filters, undefined, false, headings);
     return (await new Response(body).text()).trimEnd().split("\r\n");
   }
   const [header, latest, previous] = await exportFixtureRows(records, "readable");
@@ -181,4 +193,55 @@ test("readable headings preserve duplicate and historical answers and escape spr
   assert.equal(previous, `"old","2026-01-01T00:00:00.000Z","Guest list","Jo","","Evening","","","","","Alex"`);
   const [reordered] = await exportFixtureRows([...records].reverse(), "readable");
   assert.equal(reordered, `${metadataHeader},"Guest name","Name (3)","Arrival","Name (2)","Name (1)","Response ID (1)",${escaped} (1)",${escaped} (2)"`);
+});
+
+test("readable headings stay unique when status columns are included", async () => {
+  const first = { id: "00000000-0000-4000-8000-000000000010", type: "short_text", label: "Arrival", required: false };
+  const second = { ...first, id: "00000000-0000-4000-8000-000000000011", label: "Arrival status" };
+  const records = [{
+    id: "response", formId, createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    schemaSnapshot: { title: "Guest list", blocks: [first, second] },
+    answers: { [first.id]: "Noon", [second.id]: "" },
+  }];
+  const { db } = exportFixture({ count: 1, bytes: 1_000, records });
+  const { body } = await exportResponses(db, filters, undefined, true, "readable");
+  assert.equal(await new Response(body).text(), [
+    '"Response ID","Submitted (UTC)","Form title","Arrival","Arrival status (1)","Arrival status","Arrival status status"',
+    '"response","2026-01-01T00:00:00.000Z","Guest list","Noon","Answered","","Visible unanswered"',
+    "",
+  ].join("\r\n"));
+});
+
+test("opt-in CSV distinguishes hidden, visible unanswered, absent and indeterminate answers", async () => {
+  const attending = { id: "00000000-0000-4000-8000-000000000010", type: "single_choice", label: "Attending?", required: false, options: ["Yes", "No"] };
+  const meal = { id: "00000000-0000-4000-8000-000000000011", type: "short_text", label: "Meal preference", required: false, followUp: { controllerId: attending.id, equals: "Yes" } };
+  const current = parseSchema({ title: "Form", blocks: [attending, meal] });
+  const legacy = parseSchema({ title: "Form", question: attending });
+  const createdAt = new Date("2026-01-01T00:00:00.000Z");
+  const rows = [
+    ["hidden", current, parseAnswers({ [attending.id]: "No" }, current), "No", "", "Answered", "Hidden"],
+    ["visible", current, parseAnswers({ [attending.id]: "Yes" }, current), "Yes", "", "Answered", "Visible unanswered"],
+    ["older", legacy, parseAnswers({ [attending.id]: "Yes" }, legacy), "Yes", "", "Answered", "Absent from version"],
+    ["missing context", current, {}, "", "", "Visible unanswered", "Indeterminate"],
+    ["invalid context", current, { [attending.id]: "Maybe" }, "Maybe", "", "Indeterminate", "Indeterminate"],
+    ["contradiction", current, { [attending.id]: "No", [meal.id]: "Vegetarian" }, "No", "Vegetarian", "Answered", "Indeterminate"],
+    ["skipped controller", current, parseAnswers({}, current), "", "", "Visible unanswered", "Hidden"],
+    ["answered", current, parseAnswers({ [attending.id]: "Yes", [meal.id]: "=Vegetarian" }, current), "Yes", "'=Vegetarian", "Answered", "Answered"],
+  ];
+  const records = rows.map(([id, schemaSnapshot, answers]) => ({ id, formId, createdAt, schemaSnapshot, answers }));
+  const heading = `Attending? [${attending.id}]`;
+  const mealHeading = `Meal preference [${meal.id}]`;
+  const metadata = ["Response ID", "Submitted (UTC)", "Form title"];
+  const line = cells => cells.map(cell => `"${cell}"`).join(",") + "\r\n";
+
+  for (const withStatus of [false, true]) {
+    const { db } = exportFixture({ count: records.length, bytes: 3_000, records });
+    const { body } = await exportResponses(db, filters, undefined, withStatus);
+    const headings = withStatus ? [heading, heading + " status", mealHeading, mealHeading + " status"] : [heading, mealHeading];
+    const expected = "\ufeff" + line([...metadata, ...headings]) + rows.map(([id, , , choice, value, choiceStatus, status]) => line([
+      id, createdAt.toISOString(), "Form",
+      ...(withStatus ? [choice, choiceStatus, value, status] : [choice, value]),
+    ])).join("");
+    assert.deepEqual(new Uint8Array(await new Response(body).arrayBuffer()), new TextEncoder().encode(expected));
+  }
 });

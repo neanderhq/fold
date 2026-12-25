@@ -107,7 +107,8 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
           }
           const batch = requestedBatch === null ? undefined : { limit, after: after ?? undefined };
           const headings = url.searchParams.get("headings") === "readable" ? "readable" : "full-id";
-          const { body, next } = await exportResponses(db, filters, batch, headings);
+          const includeAnswerStatus = url.searchParams.get("answerStatus") === "1";
+          const { body, next } = await exportResponses(db, filters, batch, includeAnswerStatus, headings);
           const headers = new Headers({ "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="fold-${formId}.csv"`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
           if (next) {
             url.searchParams.set("after", next);
