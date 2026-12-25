@@ -31,6 +31,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   const [unfilteredTotal, setUnfilteredTotal] = useState<number | null>(null);
   const [view, setView] = useState("responses");
   const [exporting, setExporting] = useState(false);
+  const [readableHeadings, setReadableHeadings] = useState(false);
   const [includeAnswerStatus, setIncludeAnswerStatus] = useState(false);
   const [csvExport, setCsvExport] = useState<CsvExport | null>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
@@ -67,6 +68,7 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   }
   const exportParams = new URLSearchParams(query);
   exportParams.delete("page");
+  if (readableHeadings) exportParams.set("headings", "readable");
   if (includeAnswerStatus) exportParams.set("answerStatus", "1");
   const exportQuery = exportParams.toString();
   const continuation = csvExport?.query === exportQuery ? csvExport : null;
@@ -107,6 +109,13 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
     <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
       <div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div>
       <div className="flex flex-wrap items-center gap-3">
+        <Label className="gap-2">
+          <input type="checkbox" className="size-4 accent-primary" checked={readableHeadings} disabled={exporting} onChange={event => {
+            setReadableHeadings(event.target.checked);
+            setCsvExport(null);
+          }} />
+          Readable CSV headings
+        </Label>
         <Label>
           <input type="checkbox" className="size-4 accent-primary" checked={includeAnswerStatus} disabled={exporting} onChange={event => {
             setIncludeAnswerStatus(event.target.checked);

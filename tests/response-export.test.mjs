@@ -154,6 +154,64 @@ test("export streams historical columns and spreadsheet-safe answers within budg
   ].join("\r\n"));
 });
 
+test("readable headings preserve duplicate and historical answers and escape spreadsheet cells", async () => {
+  const field = (number, label) => ({
+    id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`,
+    type: "short_text",
+    label,
+    required: false,
+  });
+  const firstName = field(1, "Name");
+  const secondName = field(2, "Name");
+  const arrival = field(3, "Arrival");
+  const numbered = field(4, "Name (1)");
+  const metadata = field(5, "Response ID");
+  const quoted = field(6, '=He said "hi", then left');
+  const escapedTwin = field(7, "'" + quoted.label);
+  const renamed = { ...firstName, label: "Guest name" };
+  const current = [secondName, firstName, arrival, numbered, metadata, quoted, escapedTwin];
+  const historical = [renamed, secondName, arrival];
+  const record = (id, blocks, values) => ({
+    id, formId, createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    schemaSnapshot: { title: "Guest list", blocks },
+    answers: Object.fromEntries(blocks.map((block, index) => [block.id, values[index]])),
+  });
+  const records = [
+    record("new", current, ["Sam", "Pat", "Noon", "One", "Metadata answer", '+1 "quoted"', "Twin"]),
+    record("old", historical, ["Alex", "Jo", "Evening"]),
+  ];
+  async function exportFixtureRows(rows, headings) {
+    const { db } = exportFixture({ count: rows.length, bytes: 2_000, records: rows });
+    const { body } = await exportResponses(db, filters, undefined, false, headings);
+    return (await new Response(body).text()).trimEnd().split("\r\n");
+  }
+  const [header, latest, previous] = await exportFixtureRows(records, "readable");
+  const metadataHeader = '"Response ID","Submitted (UTC)","Form title"';
+  const escaped = `"'=He said ""hi"", then left`;
+  assert.equal(header, `${metadataHeader},"Name (3)","Name (2)","Arrival","Name (1)","Response ID (1)",${escaped} (1)",${escaped} (2)","Guest name"`);
+  assert.equal(latest, `"new","2026-01-01T00:00:00.000Z","Guest list","Sam","Pat","Noon","One","Metadata answer","'+1 ""quoted""","Twin",""`);
+  assert.equal(previous, `"old","2026-01-01T00:00:00.000Z","Guest list","Jo","","Evening","","","","","Alex"`);
+  const [reordered] = await exportFixtureRows([...records].reverse(), "readable");
+  assert.equal(reordered, `${metadataHeader},"Guest name","Name (3)","Arrival","Name (2)","Name (1)","Response ID (1)",${escaped} (1)",${escaped} (2)"`);
+});
+
+test("readable headings stay unique when status columns are included", async () => {
+  const first = { id: "00000000-0000-4000-8000-000000000010", type: "short_text", label: "Arrival", required: false };
+  const second = { ...first, id: "00000000-0000-4000-8000-000000000011", label: "Arrival status" };
+  const records = [{
+    id: "response", formId, createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    schemaSnapshot: { title: "Guest list", blocks: [first, second] },
+    answers: { [first.id]: "Noon", [second.id]: "" },
+  }];
+  const { db } = exportFixture({ count: 1, bytes: 1_000, records });
+  const { body } = await exportResponses(db, filters, undefined, true, "readable");
+  assert.equal(await new Response(body).text(), [
+    '"Response ID","Submitted (UTC)","Form title","Arrival","Arrival status (1)","Arrival status","Arrival status status"',
+    '"response","2026-01-01T00:00:00.000Z","Guest list","Noon","Answered","","Visible unanswered"',
+    "",
+  ].join("\r\n"));
+});
+
 test("opt-in CSV distinguishes hidden, visible unanswered, absent and indeterminate answers", async () => {
   const attending = { id: "00000000-0000-4000-8000-000000000010", type: "single_choice", label: "Attending?", required: false, options: ["Yes", "No"] };
   const meal = { id: "00000000-0000-4000-8000-000000000011", type: "short_text", label: "Meal preference", required: false, followUp: { controllerId: attending.id, equals: "Yes" } };

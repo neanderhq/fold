@@ -47,6 +47,7 @@ async function runProbe(t, {
   const messages = [];
   const submissions = [];
   const browserForm = { id: 'browser-form', title: '', published: false, responses: 0 };
+  const csvForm = { id: 'csv-form', revision: 0, submissions: [] };
   let formsCreated = 0;
   let title;
   let published;
@@ -110,6 +111,7 @@ async function runProbe(t, {
         return json({ user: { id: replacementPassword ? recoveredOwner : 'owner' } });
       case 'POST /api/forms':
         assert.ok(headers.Cookie === oldCookie);
+        if (Object.keys(data).length === 0) return json({ id: csvForm.id }, 201);
         assert.deepEqual(data, { starter: 'feedback' });
         return json({ id: formsCreated++ === 0 ? 'form' : browserForm.id }, 201);
       case 'POST /api/forms/form/rename':
@@ -140,6 +142,23 @@ async function runProbe(t, {
         assert.ok(browserForm.published && !headers.Cookie);
         assert.equal(data.revision, '1');
         browserForm.responses++;
+        return json({ success: true }, 201);
+      case 'PATCH /api/forms/csv-form':
+        assert.equal(headers.Cookie, oldCookie);
+        csvForm.draft = data;
+        return json();
+      case 'POST /api/forms/csv-form/publish':
+        assert.equal(headers.Cookie, oldCookie);
+        csvForm.published = csvForm.draft;
+        csvForm.revision++;
+        return json();
+      case 'GET /api/public/forms/csv-form':
+        assert.ok(!headers.Cookie);
+        return json({ ...csvForm.published, revision: String(csvForm.revision) });
+      case 'POST /api/public/forms/csv-form':
+        assert.ok(!headers.Cookie);
+        assert.equal(data.revision, String(csvForm.revision));
+        csvForm.submissions.push({ blocks: csvForm.published.blocks, answers: data.answers });
         return json({ success: true }, 201);
       case 'GET /api/public/forms/form':
         return json({ title: published, revision: String(revision) });
@@ -200,6 +219,9 @@ async function runProbe(t, {
       case 'POST /api/forms/browser-form/archive':
         assert.equal(headers.Cookie, replacementPassword ? newCookie : oldCookie);
         return json();
+      case 'POST /api/forms/csv-form/archive':
+        assert.equal(headers.Cookie, oldCookie);
+        return json();
       case 'POST /api/auth/sign-out':
         assert.ok(headers.Cookie === oldCookie || (headers.Cookie === newCookie && recoveredOwner === 'owner'));
         return failSignOut ? json({}, 503) : json();
@@ -210,7 +232,9 @@ async function runProbe(t, {
 
   if (browser) {
     // Stand in for Playwright while the real certifier runs both journeys.
-    const browserModule = `export async function checkDashboard(origin, cookie, title, formId) {
+    const browserModule = `export async function checkDashboard(origin, cookie, title, formId, csvFixture) {
+      const { formId: csvId, first, second, arrival } = csvFixture;
+      if (csvId === formId || !first || !second || !arrival) throw new Error('Expected separate readable CSV fixture');
       const path = new URL('/api/public/forms/' + formId, origin);
       const options = { redirect: 'error', headers: {} };
       const published = await (await fetch(path, { ...options, method: 'GET' })).json();
@@ -233,7 +257,7 @@ async function runProbe(t, {
   }
 
   const probe = import(`../.neander/certify.mjs?${encodeURIComponent(t.name)}`);
-  return { probe, result, calls, messages, browserForm };
+  return { probe, result, calls, messages, browserForm, csvForm };
 }
 
 for (const htmlOnly of [false, true]) {
@@ -253,11 +277,18 @@ for (const htmlOnly of [false, true]) {
   });
 }
 
-test('browser submissions stay out of both CSV exports and both fixtures are archived', async t => {
-  const { probe, result, calls, browserForm } = await runProbe(t, { browser: true });
+test('browser republish, readable CSV and status CSV use separate fixtures and archive all three', async t => {
+  const { probe, result, calls, browserForm, csvForm } = await runProbe(t, { browser: true });
   await probe;
   assert.equal(browserForm.responses, 3);
+  assert.deepEqual(csvForm.submissions.map(({ blocks, answers }) => [
+    blocks.map(block => block.label), blocks.map(block => answers[block.id]),
+  ]), [
+    [['Name', 'Name', 'Arrival'], ['Pat', 'Sam', 'Noon']],
+    [['Guest name', 'Name', 'Arrival'], ['+1 "quoted"', 'Jo', 'Evening']],
+  ]);
   assert.equal(calls.filter(call => call === 'GET /api/forms/form/export').length, 2);
+  assert.equal(calls.filter(call => call === 'POST /api/forms/csv-form/archive').length, 1);
   assert.deepEqual(calls.slice(-3), [
     'POST /api/forms/form/archive', 'POST /api/forms/browser-form/archive', 'POST /api/auth/sign-out',
   ]);
