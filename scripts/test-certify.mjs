@@ -48,9 +48,11 @@ async function runProbe(t, {
   const submissions = [];
   const browserForm = { id: 'browser-form', title: '', published: false, responses: 0 };
   const csvForm = { id: 'csv-form', revision: 0, submissions: [] };
+  let browserSession;
   let formsCreated = 0;
   let feedbackResponses = 0;
-  let blankFormsCreated = 0;
+  const blankForms = ['status-form', 'builder-form', csvForm.id];
+  let builderDraft;
   let title;
   let published;
   let draftBlocks;
@@ -112,15 +114,20 @@ async function runProbe(t, {
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
         return json({ user: { id: replacementPassword ? recoveredOwner : 'owner' } });
       case 'POST /api/forms':
-        assert.ok(headers.Cookie === oldCookie);
-        if (Object.keys(data).length === 0) {
-          return json({ id: browser && blankFormsCreated++ === 0 ? csvForm.id : 'status-form' }, 201);
-        }
+        assert.equal(headers.Cookie, replacementPassword ? newCookie : oldCookie);
+        if (Object.keys(data).length === 0) return json({ id: blankForms.shift() }, 201);
         assert.deepEqual(data, { starter: 'feedback' });
         return json({ id: formsCreated++ === 0 ? 'form' : browserForm.id }, 201);
       case 'POST /api/forms/form/rename':
         title = data.title;
         return json();
+      case 'PATCH /api/forms/builder-form':
+        assert.equal(headers.Cookie, newCookie);
+        builderDraft = data;
+        return json();
+      case 'GET /api/forms/builder-form':
+        assert.equal(headers.Cookie, newCookie);
+        return json({ draft: builderDraft });
       case 'PATCH /api/forms/status-form':
         assert.equal(headers.Cookie, oldCookie);
         draftBlocks = data.blocks;
@@ -133,11 +140,11 @@ async function runProbe(t, {
         revision++;
         return json();
       case 'POST /api/forms/browser-form/rename':
-        assert.equal(headers.Cookie, oldCookie);
+        assert.equal(headers.Cookie, newCookie);
         browserForm.title = data.title;
         return json();
       case 'POST /api/forms/browser-form/publish':
-        assert.equal(headers.Cookie, oldCookie);
+        assert.equal(headers.Cookie, newCookie);
         browserForm.published = true;
         return json();
       case 'GET /api/public/forms/browser-form':
@@ -149,11 +156,11 @@ async function runProbe(t, {
         browserForm.responses++;
         return json({ success: true }, 201);
       case 'PATCH /api/forms/csv-form':
-        assert.equal(headers.Cookie, oldCookie);
+        assert.equal(headers.Cookie, newCookie);
         csvForm.draft = data;
         return json();
       case 'POST /api/forms/csv-form/publish':
-        assert.equal(headers.Cookie, oldCookie);
+        assert.equal(headers.Cookie, newCookie);
         csvForm.published = csvForm.draft;
         csvForm.revision++;
         return json();
@@ -174,7 +181,7 @@ async function runProbe(t, {
         feedbackResponses++;
         return json({ success: true }, 201);
       case 'GET /api/forms/form/responses':
-        assert.equal(headers.Cookie, oldCookie);
+        assert.equal(headers.Cookie, newCookie);
         assert.equal(url.search, '?page=1');
         return json({ total: feedbackResponses });
       case 'POST /api/public/forms/status-form': {
@@ -207,7 +214,11 @@ async function runProbe(t, {
       case 'GET /api/forms/form':
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
         if (replacementPassword && recoveredOwner !== 'owner') return json({}, 404);
-        return json({ id: replacementPassword ? recoveredForm : 'form', draft: { title }, isPublished: true });
+        return json({ id: replacementPassword ? recoveredForm : 'form', draft: { title, blocks: draftBlocks }, isPublished: true });
+      case 'GET /api/forms/browser-form':
+        assert.equal(headers.Cookie, newCookie);
+        browserSession = headers.Cookie;
+        return json({ title: browserForm.title });
       case 'POST /api/auth/request-password-reset':
         assert.ok(data.email === inbox);
         requested = true;
@@ -230,8 +241,11 @@ async function runProbe(t, {
         assert.equal(headers.Cookie, replacementPassword ? newCookie : oldCookie);
         return json();
       case 'POST /api/forms/status-form/archive':
-      case 'POST /api/forms/csv-form/archive':
         assert.equal(headers.Cookie, oldCookie);
+        return json();
+      case 'POST /api/forms/builder-form/archive':
+      case 'POST /api/forms/csv-form/archive':
+        assert.equal(headers.Cookie, newCookie);
         return json();
       case 'POST /api/auth/sign-out':
         assert.ok(headers.Cookie === oldCookie || (headers.Cookie === newCookie && recoveredOwner === 'owner'));
@@ -242,14 +256,24 @@ async function runProbe(t, {
   });
 
   if (browser) {
-    // Stand in for Playwright while the real certifier runs both journeys.
-    const browserModule = `export async function checkDashboard(origin, cookie, { title, formId, confirmation, responseCount, republishFormId, csvFixture }) {
+    // Stand in for Playwright while checking the session and all browser fixtures.
+    const browserModule = `export async function checkBuilder(origin, cookie, { title, lodging, nights, formId, confirmation, responseCount, republishFormId, csvFixture }) {
       const { formId: csvId, first, second, arrival } = csvFixture;
-      if (new Set([csvId, formId, republishFormId]).size !== 3 || !first || !second || !arrival) throw new Error('Expected separate readable CSV fixture');
+      if (new Set(['builder-form', formId, csvId, republishFormId]).size !== 4 || !first || !second || !arrival) {
+        throw new Error('Expected separate builder, republish and readable CSV fixtures');
+      }
+      const owner = { redirect: 'error', headers: { Cookie: cookie }, method: 'GET' };
+      const { draft } = await (await fetch(new URL('/api/forms/builder-form', origin), owner)).json();
+      const [choice, number, adjustment] = draft.blocks;
+      if (draft.title !== title || choice.id !== lodging.id || number.id !== nights.id ||
+          adjustment.type !== 'number' || !adjustment.required || adjustment.min !== undefined || adjustment.max !== undefined) {
+        throw new Error('Expected lodging, nights and required unbounded adjustment on the builder draft');
+      }
+      const republish = await (await fetch(new URL('/api/forms/' + republishFormId, origin), owner)).json();
       const path = new URL('/api/public/forms/' + republishFormId, origin);
       const options = { redirect: 'error', headers: {} };
       const published = await (await fetch(path, { ...options, method: 'GET' })).json();
-      if (!cookie || published.title !== title) throw new Error('Expected published browser fixture and session');
+      if (!republish.title || published.title !== republish.title) throw new Error('Expected published republish fixture');
       for (const name of ['Earlier respondent', 'Optional respondent', 'Required respondent']) {
         const result = await fetch(path, {
           ...options, method: 'POST', body: JSON.stringify({ revision: published.revision, answers: { name } }),
@@ -274,7 +298,7 @@ async function runProbe(t, {
   }
 
   const probe = import(`../.neander/certify.mjs?${encodeURIComponent(t.name)}`);
-  return { probe, result, calls, messages, browserForm, csvForm, submissions };
+  return { probe, result, calls, messages, browserForm, csvForm, submissions, browserSession: () => browserSession };
 }
 
 for (const htmlOnly of [false, true]) {
@@ -294,9 +318,10 @@ for (const htmlOnly of [false, true]) {
   });
 }
 
-test('browser republish, preview confirmation and both CSV probes use separate fixtures', async t => {
-  const { probe, result, calls, browserForm, csvForm, submissions } = await runProbe(t, { browser: true });
+test('browser builder, preview confirmation, republish and CSV journeys share the recovered session and archive their fixtures', async t => {
+  const { probe, result, calls, browserForm, csvForm, submissions, browserSession } = await runProbe(t, { browser: true });
   await probe;
+  assert.equal(browserSession(), newCookie);
   assert.equal(browserForm.responses, 3);
   assert.deepEqual(csvForm.submissions.map(({ blocks, answers }) => [
     blocks.map(block => block.label), blocks.map(block => answers[block.id]),
@@ -306,16 +331,18 @@ test('browser republish, preview confirmation and both CSV probes use separate f
   ]);
   assert.equal(submissions.length, 3);
   assert.deepEqual(calls.filter(call => /\/archive$|\/export$|POST \/api\/public\/forms\/form$/.test(call)), [
-    'POST /api/public/forms/form',
-    'POST /api/forms/csv-form/archive',
     'GET /api/forms/status-form/export',
     'GET /api/forms/status-form/export',
     'POST /api/forms/status-form/archive',
+    'POST /api/public/forms/form',
+    'POST /api/forms/csv-form/archive',
     'POST /api/forms/form/archive',
     'POST /api/forms/browser-form/archive',
+    'POST /api/forms/builder-form/archive',
   ]);
-  assert.deepEqual(calls.slice(-3), [
-    'POST /api/forms/form/archive', 'POST /api/forms/browser-form/archive', 'POST /api/auth/sign-out',
+  assert.deepEqual(calls.slice(-4), [
+    'POST /api/forms/form/archive', 'POST /api/forms/browser-form/archive',
+    'POST /api/forms/builder-form/archive', 'POST /api/auth/sign-out',
   ]);
   assert.equal(JSON.parse(await readFile(result, 'utf8')).database.status, 'passed');
 });

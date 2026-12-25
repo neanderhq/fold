@@ -138,6 +138,7 @@ assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
 let browserFormId;
+let builderId;
 let emailId;
 let replacementPassword;
 let journeyPassed = false;
@@ -157,31 +158,6 @@ try {
   const stored = await (await app(path)).json();
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
-
-  // The staging runner mounts /certification-browser/probe.mjs for this journey.
-  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
-    // The browser stores responses. Keep them out of the CSV fixture.
-    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
-    assert.ok(browserForm.id);
-    browserFormId = browserForm.id;
-    const browserPath = `/api/forms/${browserFormId}`;
-    const browserTitle = 'Staging republish review ' + randomUUID();
-    await app(browserPath + '/rename', 200, 'POST', { title: browserTitle });
-    await app(browserPath + '/publish', 200, 'POST', {});
-    const { checkDashboard } = await import('/clone-browser.mjs');
-    const responseCount = async () => (await (await app(path + '/responses?page=1')).json()).total;
-    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
-    assert.ok(csvForm.id);
-    try {
-      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
-      await checkDashboard(origin.origin, cookie, {
-        title: browserTitle, formId, confirmation: published.confirmation, responseCount,
-        republishFormId: browserFormId, csvFixture,
-      });
-    } finally {
-      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
-    }
-  }
 
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
@@ -223,6 +199,39 @@ try {
   const recoveredForm = await (await app(path)).json();
   assert.ok(recoveredForm.id === formId && recoveredForm.draft.title === revisedTitle,
     'The original owner can still access the same saved form');
+
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    const { checkBuilder } = await import('/clone-browser.mjs');
+    const lodging = { id: randomUUID(), type: 'single_choice', label: 'Need lodging?', options: ['Yes', 'No'], required: true };
+    const nights = { id: randomUUID(), type: 'number', label: 'Nights', required: true };
+    const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: true };
+    // Keep the published feedback fields intact for the preview and public confirmation checks.
+    const builder = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(builder.id && builder.id !== formId);
+    builderId = builder.id;
+    const builderTitle = 'Staging builder ' + randomUUID();
+    await app(`/api/forms/${builderId}`, 200, 'PATCH', { title: builderTitle, blocks: [lodging, nights, adjustment] });
+    const responseCount = async () => (await (await app(path + '/responses?page=1')).json()).total;
+    // The republish journey stores responses on its own form.
+    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
+    assert.ok(browserForm.id);
+    browserFormId = browserForm.id;
+    await app(`/api/forms/${browserFormId}/rename`, 200, 'POST', { title: 'Staging republish review ' + randomUUID() });
+    await app(`/api/forms/${browserFormId}/publish`, 200, 'POST', {});
+
+    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+    assert.ok(csvForm.id);
+    try {
+      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
+      await checkBuilder(origin.origin, cookie, {
+        title: builderTitle, lodging, nights, formId, confirmation: published.confirmation, responseCount,
+        republishFormId: browserFormId, csvFixture,
+      });
+    } finally {
+      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
+    }
+  }
+
   journeyPassed = true;
 } finally {
   try {
@@ -232,11 +241,11 @@ try {
         if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
           cookie = await signInOwner(replacementPassword, user.id, originalCookie);
         }
-        try {
-          await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
-        } finally {
-          if (browserFormId) await app(`/api/forms/${browserFormId}/archive`, 200, 'POST', {});
-        }
+        const archives = await Promise.allSettled(
+          [formId, browserFormId, builderId].filter(Boolean).map(id => app(`/api/forms/${id}/archive`, 200, 'POST', {})),
+        );
+        const failure = archives.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
       }
     } finally {
       await app('/api/auth/sign-out', 200, 'POST', {});
