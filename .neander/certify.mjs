@@ -89,25 +89,40 @@ try {
   assert.ok(form.id);
   formId = form.id;
   const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
   const title = 'Staging feedback ' + randomUUID();
+  const browserProfile = process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE;
+  const guestCount = { id: randomUUID(), type: 'number', label: 'Guest count', required: true };
+  const sameLabel = { ...guestCount, id: randomUUID(), label: 'Number of guests' };
   await app(path + '/rename', 200, 'POST', { title });
+  if (browserProfile) await app(path, 200, 'PATCH', { title, blocks: [guestCount] });
   await app(path + '/publish', 200, 'POST', {});
-  const published = await (await app(`/api/public/forms/${formId}`)).json();
+  const published = await (await app(publicPath)).json();
   assert.equal(published.title, title);
   const stored = await (await app(path)).json();
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
-  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
-    const { checkDashboard } = await import('/clone-browser.mjs');
-    await checkDashboard(origin.origin, cookie, title);
+  if (browserProfile) {
+    await app(publicPath, 201, 'POST', { revision: published.revision, answers: { [guestCount.id]: 2 } }, null);
   }
 
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
-  assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
+  if (browserProfile) {
+    await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [{ ...guestCount, label: 'Number of guests' }, sameLabel] });
+  }
+  const stillPublished = await (await app(publicPath)).json();
+  assert.equal(stillPublished.title, title, 'Saved edits stay private');
+  if (browserProfile) assert.equal(stillPublished.blocks[0].label, 'Guest count');
   await app(path + '/publish', 200, 'POST', {});
-  assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, revisedTitle, 'The owner can republish');
+  const republished = await (await app(publicPath)).json();
+  assert.equal(republished.title, revisedTitle, 'The owner can republish');
+  if (browserProfile) {
+    await app(publicPath, 201, 'POST', { revision: republished.revision, answers: { [guestCount.id]: 3, [sameLabel.id]: 4 } }, null);
+    const { checkResponsesExport } = await import('/clone-browser.mjs');
+    await checkResponsesExport(origin.origin, cookie, { title: revisedTitle, formId, questionId: guestCount.id, otherQuestionId: sameLabel.id });
+  }
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });
