@@ -114,12 +114,11 @@ async function main() {
     await includeStatus.waitFor();
     assert.equal(await includeStatus.isChecked(), false);
     const exportButton = responses.getByRole("button", { name: "Export CSV", exact: true });
-    await responses.getByText("Matching IDs in brackets identify the same question.", { exact: false }).waitFor();
-    assert.ok(await responses.getByRole("button", {
-      name: "Export CSV",
-      exact: true,
-      description: /Renamed questions can appear in multiple CSV columns\. Matching IDs in brackets identify the same question\./,
-    }).isVisible());
+    const exportGuide = responses.getByText("Matching IDs in brackets identify the same question.", { exact: false });
+    await exportGuide.waitFor();
+    const guideId = await exportGuide.getAttribute("id");
+    assert.ok(guideId);
+    assert.equal(await exportButton.getAttribute("aria-describedby"), guideId);
     await includeStatus.check();
     const [download] = await Promise.all([
       responses.waitForEvent("download"),
