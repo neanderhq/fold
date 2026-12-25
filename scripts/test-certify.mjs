@@ -44,8 +44,12 @@ async function runProbe(t, {
 
   const calls = [];
   const messages = [];
+  const submissions = [];
   let title;
   let published;
+  let draftBlocks;
+  let publishedBlocks;
+  let revision = 0;
   let initialPassword;
   let replacementPassword;
   let requested = false;
@@ -82,7 +86,8 @@ async function runProbe(t, {
       });
     }
 
-    assert.ok(url.origin === origin && !url.search && !url.hash);
+    assert.ok(url.origin === origin && !url.hash);
+    if (pathname !== '/api/forms/form/export') assert.equal(url.search, '');
     assert.ok(!headers.Authorization);
     const action = method + ' ' + pathname;
     calls.push(action);
@@ -106,11 +111,45 @@ async function runProbe(t, {
       case 'POST /api/forms/form/rename':
         title = data.title;
         return json();
+      case 'PATCH /api/forms/form':
+        assert.equal(headers.Cookie, oldCookie);
+        title = data.title;
+        draftBlocks = data.blocks;
+        return json();
       case 'POST /api/forms/form/publish':
         published = title;
+        publishedBlocks = draftBlocks;
+        revision++;
         return json();
       case 'GET /api/public/forms/form':
-        return json({ title: published });
+        return json({ title: published, revision: String(revision) });
+      case 'POST /api/public/forms/form': {
+        assert.ok(!headers.Cookie);
+        assert.equal(data.revision, String(revision));
+        const [attendance, meal] = publishedBlocks;
+        const choice = data.answers[attendance.id];
+        assert.deepEqual(data.answers, { [attendance.id]: choice });
+        submissions.push({ choice, hasMeal: Boolean(meal) });
+        return json({ success: true }, 201);
+      }
+      case 'GET /api/forms/form/export': {
+        assert.equal(headers.Cookie, oldCookie);
+        assert.deepEqual(submissions, [
+          { choice: 'Yes', hasMeal: false },
+          { choice: 'No', hasMeal: true },
+          { choice: 'Yes', hasMeal: true },
+        ]);
+        assert.ok(url.search === '' || url.search === '?answerStatus=1');
+        const status = Boolean(url.search);
+        const [, meal] = publishedBlocks;
+        const heading = `Meal preference [${meal.id}]`;
+        const rows = submissions.map(({ choice, hasMeal }) => {
+          if (!status) return `"${choice}",""`;
+          const label = hasMeal ? (choice === 'No' ? 'Hidden' : 'Visible unanswered') : 'Absent from version';
+          return `"${choice}","Answered","","${label}"`;
+        });
+        return new Response([`"${heading}"${status ? `,"${heading} status"` : ''}`, ...rows, ''].join('\r\n'));
+      }
       case 'GET /api/forms/form':
         assert.ok(headers.Cookie === (replacementPassword ? newCookie : oldCookie));
         if (replacementPassword && recoveredOwner !== 'owner') return json({}, 404);
