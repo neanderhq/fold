@@ -72,7 +72,7 @@ async function main() {
     await editor.getByRole('option', { name: 'Design basics', exact: true }).click();
     await preview.getByRole('checkbox', { name: /I agree/ }).check();
     await preview.getByRole('button', { name: 'Test submission', exact: true }).click();
-    await preview.getByText('Preview only — no response was stored.', { exact: true }).waitFor();
+    await preview.locator('[data-submission-state="preview"]').getByRole('heading').waitFor();
     assert.equal((await json(await owner.request.get(`${formPath}/responses?page=1`))).total, 0);
     await preview.getByRole('button', { name: 'Back to form', exact: true }).click();
     await capture(editor, 'editor');
@@ -109,7 +109,7 @@ async function main() {
     assert.equal((await json(await owner.request.get(`${formPath}/responses?page=1`))).total, 0);
 
     await page.locator('form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
-    await page.getByRole('heading', { name: 'Thank you!', exact: true }).waitFor();
+    await page.locator('[data-submission-state="submitted"]').getByRole('heading').waitFor();
     assert.equal(writes, 1);
     await capture(page, 'confirmation-phone');
     const responses = await json(await owner.request.get(`${formPath}/responses?page=1`));

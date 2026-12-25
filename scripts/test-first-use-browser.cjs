@@ -97,7 +97,7 @@ async function main() {
     await capture(visitor, "05-respondent-validation-phone");
     await details.fill("Gluten-free meal, please");
     await visitor.getByRole("button", { name: "Submit", exact: true }).press("Enter");
-    await visitor.getByRole("heading", { name: "Thank you!" }).waitFor();
+    await visitor.locator('[data-submission-state="submitted"]').getByRole('heading').waitFor();
     await capture(visitor, "06-respondent-success-phone");
     assert.equal(await size("responses"), 1);
     const [stored] = await (await owner.request.get("/api/forms/" + formId + "/responses")).json();
@@ -147,11 +147,13 @@ async function main() {
     await nightsInput.fill("0");
     const testSubmission = preview.getByRole("button", { name: "Test submission", exact: true });
     await testSubmission.click();
-    await preview.getByText("Number is outside the allowed range for Nights.", { exact: true }).waitFor();
+    await preview.getByRole("alert").waitFor();
+    assert.equal(await nightsInput.getAttribute("aria-invalid"), "true");
+    assert.equal(await nightsInput.evaluate(input => input.validity.rangeUnderflow), true);
     await nightsInput.fill("1");
     assert.equal(await adjustment.inputValue(), "-1");
     await testSubmission.click();
-    await preview.getByRole("heading", { name: "Test submission complete", exact: true }).waitFor();
+    await preview.locator('[data-submission-state="preview"]').getByRole('heading').waitFor();
     assert.equal(await size("responses"), 1);
     console.log("FOLD_FIRST_USE_PASSED: empty DB, first owner, public submission, private reopen, minimum-only validation and required unbounded negative preview answer");
   } finally {

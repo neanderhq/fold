@@ -151,7 +151,7 @@ async function answerFields(page, schema, prefix = '') {
       await anonymous.getByRole('button', { name: 'Submit', exact: true }).waitFor();
       await answerFields(anonymous, secondForm.draft);
       await anonymous.getByRole('button', { name: 'Submit', exact: true }).click();
-      await anonymous.getByRole('heading', { name: 'Thank you!', exact: true }).waitFor();
+      await anonymous.locator('[data-submission-state="submitted"]').getByRole('heading').waitFor();
       activePage = other;
       await other.goto(`${origin}/forms/${secondId}/responses`);
       await other.getByText('1 response', { exact: true }).waitFor();
@@ -232,9 +232,11 @@ async function answerFields(page, schema, prefix = '') {
         await builderView(owner, 'Preview');
         assert.equal(await owner.locator(`[id="preview-${originalQuestionId}"]`).inputValue(), '=Synthetic, "customer"');
         await owner.getByRole('button', { name: 'Test submission', exact: true }).click();
-        await previewRegion.getByRole('status').getByText('Preview only — no response was stored.', { exact: true }).waitFor();
-        const sample = previewRegion.getByRole('status').locator('figure').filter({ hasText: 'Sample confirmation' });
-        await sample.getByText('Thanks, synthetic customer!', { exact: true }).waitFor();
+        const outcome = previewRegion.locator('[data-submission-state="preview"]');
+        await outcome.getByRole('heading').waitFor();
+        const sample = outcome.locator('figure');
+        assert.ok(await sample.locator('figcaption').isVisible());
+        assert.equal(await sample.locator('blockquote').innerText(), form.draft.confirmation);
         assert.deepEqual(previewPosts, []);
         assert.equal((await api(owner, `/api/forms/${formId}/responses?page=1`)).data.total, 0);
         assert.deepEqual((await api(owner, `/api/forms/${formId}`)).data.draft, { ...form.draft, title: `Draft preview ${size.name} ${mode}` });

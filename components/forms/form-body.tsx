@@ -9,7 +9,7 @@ import { FormFields, FormHeading } from "./fields";
 
 export function FormConfirmation({ schema, preview = false }: { schema: FormSchema; preview?: boolean }) {
   return (
-    <div role="status" className="py-12">
+    <div role="status" data-submission-state={preview ? "preview" : "submitted"} className="py-12">
       <span className="mb-6 inline-flex rounded-full bg-primary p-3 text-primary-foreground"><Check className="size-6" /></span>
       <h1 className="text-2xl font-semibold tracking-tight">{preview ? "Test submission complete" : "Thank you!"}</h1>
       <p className="mt-4 whitespace-pre-wrap break-words text-muted-foreground">
