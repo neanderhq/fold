@@ -98,11 +98,6 @@ try {
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
-  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
-    const { checkDashboard } = await import('/clone-browser.mjs');
-    await checkDashboard(origin.origin, cookie, title);
-  }
-
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
   assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
@@ -136,6 +131,16 @@ try {
   const recoveredForm = await (await app(path)).json();
   assert.ok(recoveredForm.id === formId && recoveredForm.draft.title === revisedTitle,
     'The original owner can still access the same saved form');
+
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    const { checkBuilder } = await import('/clone-browser.mjs');
+    const lodging = { id: randomUUID(), type: 'single_choice', label: 'Need lodging?', options: ['Yes', 'No'], required: true };
+    const nights = { id: randomUUID(), type: 'number', label: 'Nights', required: true };
+    const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: false };
+    await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [lodging, nights, adjustment] });
+    await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights });
+  }
+
   journeyPassed = true;
 } finally {
   try {

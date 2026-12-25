@@ -347,6 +347,10 @@
 .fold-question-more { padding-top: 12px; border-top: 1px solid var(--border); }
 .fold-question-more summary { position: relative; width: fit-content; cursor: pointer; color: var(--muted-foreground); font-size: 14px; }
 .fold-question-more summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; }
+.fold-question-constraints { border-top: 1px solid var(--border); padding-inline: 16px; }
+.fold-question-constraints summary { width: fit-content; max-width: 100%; padding-block: 8px; cursor: pointer; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.fold-question-constraints summary span { margin-inline-start: 4px; color: var(--muted-foreground); font-weight: 400; }
+.fold-question-constraints summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 .fold-starter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .fold-starter { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 20px 16px; border: 1px solid var(--border); border-radius: var(--radius); text-align: left; }
@@ -392,6 +396,7 @@
 .fold-summary-progress::-moz-progress-bar { background: var(--primary); border-radius: 5px; }
 @media (min-width: 768px) { .fold-new-form-dialog { max-width: 680px; } }
 @media (max-width: 767px) {
+  .fold-question-constraints summary { min-height: 44px; padding-block: 12px; }
   .fold-starter-grid { grid-template-columns: minmax(0, 1fr); }
   .fold-starter { padding: 14px; }
   .fold-response-identity { flex-wrap: wrap; gap: 4px; }

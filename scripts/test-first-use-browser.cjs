@@ -67,7 +67,7 @@ async function main() {
     await follow.locator("textarea.fold-inline-question").fill("Dietary details");
     const required = follow.getByRole("switch", { name: "Required question" });
     if (await required.getAttribute("aria-checked") === "false") await required.click();
-    await follow.locator("summary").press("Enter");
+    await follow.locator("summary").filter({ hasText: /^Visibility/ }).press("Enter");
     const controllerId = await chooser.getAttribute("data-block-id");
     await follow.getByLabel("Show this question when").selectOption(controllerId);
     await follow.getByLabel("Answer is", { exact: true }).selectOption("Yes");
