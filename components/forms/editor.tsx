@@ -6,6 +6,7 @@ import { AlertCircle, Check, CircleDot, LoaderCircle, Monitor, Plus, Save, Send,
 import { api } from "@/lib/api-client";
 import type { SavedForm } from "@/lib/form-types";
 import { blocksOf, followUpControllers, isChoice, isContent, parseAnswers, type Answers, type FieldType, type FormBlock, type FormSchema } from "@/lib/form-schema";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,6 +28,7 @@ export function Editor({ id }: { id: string }) {
   const [origin, setOrigin] = useState("");
   const [picker, setPicker] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [reviewingRequired, setReviewingRequired] = useState(false);
   const [preview, setPreview] = useState<"desktop" | "mobile">("desktop");
   const [selected, setSelected] = useState<string | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
@@ -39,6 +41,12 @@ export function Editor({ id }: { id: string }) {
   useEffect(() => { if (form) setSelected(blocksOf(form.draft)[0]?.id ?? null); }, [form?.id]);
   const unpublishedChanges = Boolean(form?.isPublished && !sameDraft(draft, form.published));
   const blocks = draft ? blocksOf(draft) : [];
+  const publishedRequiredIds = new Set(form?.isPublished && form.published
+    ? blocksOf(form.published).filter(block => !isContent(block) && block.required).map(block => block.id)
+    : []);
+  const newlyRequired = form?.isPublished
+    ? blocksOf(form.draft).filter(block => !isContent(block) && block.required && !publishedRequiredIds.has(block.id))
+    : [];
   const previewState = { schema: validatedDraft, error: issue };
   const saveStatus = saving ? "Saving…" : saveError ? "Save failed" : dirty ? issue ? "Finish editing to save" : "Unsaved changes" : "All changes saved";
 
@@ -65,10 +73,11 @@ export function Editor({ id }: { id: string }) {
     const next = [...blocks]; next.splice(index + 1, 0, block); changeBlocks(next); setSelected(block.id);
   }
   async function action(operation: "publish" | "unpublish") {
-    if (saving || (operation === "publish" && dirty)) return;
+    if (!form || busy || saving || (operation === "publish" && (dirty || form.archived))) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const saved = await api<SavedForm>(`/api/forms/${id}/${operation}`, "POST", {});
+      const body = operation === "publish" ? { expectedUpdatedAt: form.updatedAt } : {};
+      const saved = await api<SavedForm>(`/api/forms/${id}/${operation}`, "POST", body);
       setForm(saved);
       setNotice(operation === "publish" ? "Published. Your link is ready to share." : "Unpublished. New responses are now blocked.");
       if (operation === "publish") setSharing(true);
@@ -83,7 +92,28 @@ export function Editor({ id }: { id: string }) {
     <div className="fold-save-actions">
       <Button variant="ghost" aria-label={saveError ? "Retry save" : "Save draft"} disabled={busy || saving || !dirty} onClick={() => { if (issue) setError(issue); else void save(); }}><Save /><span className="fold-action-label">{saveError ? "Retry save" : "Save draft"}</span></Button>
       <ShareDialog form={form} origin={origin} busy={busy || saving} open={sharing} onOpenChange={setSharing} onUnpublish={() => void action("unpublish")} />
-      <Button disabled={busy || saving || dirty || form.archived} title={dirty ? "Your draft must finish saving before publishing" : undefined} onClick={() => void action("publish")}><Send />{busy ? "Publishing…" : form.isPublished ? "Republish" : "Publish"}</Button>
+      <AlertDialog open={reviewingRequired} onOpenChange={setReviewingRequired}>
+        <AlertDialogTrigger asChild>
+          <Button disabled={busy || saving || dirty || form.archived} title={dirty ? "Your draft must finish saving before publishing" : undefined} onClick={event => {
+            if (newlyRequired.length) return;
+            event.preventDefault();
+            void action("publish");
+          }}><Send />{busy ? "Publishing…" : form.isPublished ? "Republish" : "Publish"}</Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Review newly required questions</AlertDialogTitle>
+            <AlertDialogDescription>After you republish, respondents must answer these questions when they appear. To change their Required settings, return to editing.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <ul className="max-h-[35dvh] list-disc space-y-1 overflow-y-auto break-words pl-5 text-sm">
+            {newlyRequired.map(block => <li key={block.id}>{block.label}</li>)}
+          </ul>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Back to editing</AlertDialogCancel>
+            <AlertDialogAction disabled={busy || saving || dirty} onClick={() => void action("publish")}>Confirm republish</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   </> : undefined;
 

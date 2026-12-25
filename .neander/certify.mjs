@@ -130,14 +130,14 @@ async function prepareHistoricalCsvFixture(formId, title) {
 
   await app(path, 200, 'PATCH', { title, blocks: [guestCount] });
   await app(path + '/publish', 200, 'POST', {});
-  const published = await (await app(publicPath)).json();
+  const published = await (await app(publicPath, 200, 'GET', undefined, null)).json();
   await app(publicPath, 201, 'POST', { revision: published.revision, answers: { [guestCount.id]: 2 } }, null);
 
   await app(path, 200, 'PATCH', { title, blocks: [{ ...guestCount, label: 'Number of guests' }, sameLabel] });
-  const stillPublished = await (await app(publicPath)).json();
+  const stillPublished = await (await app(publicPath, 200, 'GET', undefined, null)).json();
   assert.equal(stillPublished.blocks[0].label, 'Guest count', 'Saved question wording stays private');
   await app(path + '/publish', 200, 'POST', {});
-  const republished = await (await app(publicPath)).json();
+  const republished = await (await app(publicPath, 200, 'GET', undefined, null)).json();
   await app(publicPath, 201, 'POST', { revision: republished.revision, answers: { [guestCount.id]: 3, [sameLabel.id]: 4 } }, null);
 
   return { formId, questionId: guestCount.id, otherQuestionId: sameLabel.id };
@@ -180,6 +180,30 @@ try {
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
+  // The staging runner mounts /certification-browser/probe.mjs for this journey.
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    // The browser stores responses. Keep them out of the CSV fixture.
+    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
+    assert.ok(browserForm.id);
+    browserFormIds.push(browserForm.id);
+    const browserPath = `/api/forms/${browserForm.id}`;
+    const browserTitle = 'Staging republish review ' + randomUUID();
+    await app(browserPath + '/rename', 200, 'POST', { title: browserTitle });
+    await app(browserPath + '/publish', 200, 'POST', {});
+
+    for (const fixture of ['readable headings', 'historical responses']) {
+      const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+      assert.ok(csvForm.id && csvForm.id !== formId && !browserFormIds.includes(csvForm.id),
+        `The ${fixture} fixture uses a separate form`);
+      browserFormIds.push(csvForm.id);
+    }
+    const [republishFormId, readableFormId, historicalFormId] = browserFormIds;
+    const csvFixture = await prepareCsvFixture(readableFormId, 'Staging guest list');
+    const historicalFixture = await prepareHistoricalCsvFixture(historicalFormId, 'Staging guest count ' + randomUUID());
+    const { checkDashboard } = await import('/clone-browser.mjs');
+    await checkDashboard(origin.origin, cookie, browserTitle, republishFormId, csvFixture, historicalFixture);
+  }
+
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
   const stillPublished = await (await app(publicPath)).json();
@@ -188,21 +212,6 @@ try {
   const republished = await (await app(publicPath)).json();
   assert.equal(republished.title, revisedTitle, 'The owner can republish');
   await checkResponseExport(formId, revisedTitle);
-
-  // The staging runner mounts /certification-browser/probe.mjs for this profile.
-  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
-    for (const fixture of ['readable headings', 'historical responses']) {
-      const browserForm = await (await app('/api/forms', 201, 'POST', {})).json();
-      assert.ok(browserForm.id && browserForm.id !== formId && !browserFormIds.includes(browserForm.id),
-        `The ${fixture} fixture uses a separate form`);
-      browserFormIds.push(browserForm.id);
-    }
-    const [readableFormId, historicalFormId] = browserFormIds;
-    const csvFixture = await prepareCsvFixture(readableFormId, 'Staging guest list');
-    const historicalFixture = await prepareHistoricalCsvFixture(historicalFormId, 'Staging guest count ' + randomUUID());
-    const { checkResponsesExport } = await import('/clone-browser.mjs');
-    await checkResponsesExport(origin.origin, cookie, revisedTitle, csvFixture, historicalFixture);
-  }
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
   await app('/api/auth/request-password-reset', 200, 'POST', { email: inbox });

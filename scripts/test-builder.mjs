@@ -64,9 +64,11 @@ try {
   }
   await request(`/api/forms/${secondForm.id}/responses/${original.id}`, { cookie: second, expected: 404 });
   const updated = { ...draft, title: "New title", blocks: [{ ...blocks[9], label: "Updated consent" }, ...blocks.slice(2, 9).reverse().map((block) => ({ ...block, label: `Updated ${block.type}` })), { id: randomUUID(), type: "short_text", label: "New optional question", required: false }] };
-  await request(path, { method: "PATCH", cookie: first, body: updated });
+  const beforeEdit = (await request(path, { cookie: first })).data;
+  const afterEdit = (await request(path, { method: "PATCH", cookie: first, body: updated })).data;
+  await request(`${path}/publish`, { method: "POST", cookie: first, body: { expectedUpdatedAt: beforeEdit.updatedAt }, expected: 409 });
   assert.deepEqual((await request(publicPath)).data, { ...draft, revision }); checks++;
-  await request(`${path}/publish`, { method: "POST", cookie: first, body: {} });
+  await request(`${path}/publish`, { method: "POST", cookie: first, body: { expectedUpdatedAt: afterEdit.updatedAt } });
   const { revision: currentRevision } = (await request(publicPath)).data;
   const currentAnswers = { ...validAnswers }; delete currentAnswers[blocks[0].id]; delete currentAnswers[blocks[1].id];
   await request(publicPath, { method: "POST", body: { revision: currentRevision, answers: validAnswers }, expected: 400 });
