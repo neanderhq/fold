@@ -180,30 +180,6 @@ try {
   assert.equal(stored.draft.title, title);
   assert.equal(stored.isPublished, true);
 
-  // The staging runner mounts /certification-browser/probe.mjs for this journey.
-  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
-    // The browser stores responses. Keep them out of the CSV fixture.
-    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
-    assert.ok(browserForm.id);
-    browserFormIds.push(browserForm.id);
-    const browserPath = `/api/forms/${browserForm.id}`;
-    const browserTitle = 'Staging republish review ' + randomUUID();
-    await app(browserPath + '/rename', 200, 'POST', { title: browserTitle });
-    await app(browserPath + '/publish', 200, 'POST', {});
-
-    for (const fixture of ['readable headings', 'historical responses']) {
-      const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
-      assert.ok(csvForm.id && csvForm.id !== formId && !browserFormIds.includes(csvForm.id),
-        `The ${fixture} fixture uses a separate form`);
-      browserFormIds.push(csvForm.id);
-    }
-    const [republishFormId, readableFormId, historicalFormId] = browserFormIds;
-    const csvFixture = await prepareCsvFixture(readableFormId, 'Staging guest list');
-    const historicalFixture = await prepareHistoricalCsvFixture(historicalFormId, 'Staging guest count ' + randomUUID());
-    const { checkDashboard } = await import('/clone-browser.mjs');
-    await checkDashboard(origin.origin, cookie, browserTitle, republishFormId, csvFixture, historicalFixture);
-  }
-
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
   const stillPublished = await (await app(publicPath)).json();
@@ -240,6 +216,34 @@ try {
   const recoveredForm = await (await app(path)).json();
   assert.ok(recoveredForm.id === formId && recoveredForm.draft.title === revisedTitle,
     'The original owner can still access the same saved form');
+
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    const { checkBuilder } = await import('/clone-browser.mjs');
+    const lodging = { id: randomUUID(), type: 'single_choice', label: 'Need lodging?', options: ['Yes', 'No'], required: true };
+    const nights = { id: randomUUID(), type: 'number', label: 'Nights', required: true };
+    const adjustment = { id: randomUUID(), type: 'number', label: 'Adjustment', required: true };
+    await app(path, 200, 'PATCH', { title: revisedTitle, blocks: [lodging, nights, adjustment] });
+    // The republish journey stores responses on its own form.
+    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
+    assert.ok(browserForm.id);
+    browserFormIds.push(browserForm.id);
+    const browserPath = `/api/forms/${browserForm.id}`;
+    const browserTitle = 'Staging republish review ' + randomUUID();
+    await app(browserPath + '/rename', 200, 'POST', { title: browserTitle });
+    await app(browserPath + '/publish', 200, 'POST', {});
+
+    for (const fixture of ['readable headings', 'historical responses']) {
+      const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+      assert.ok(csvForm.id && csvForm.id !== formId && !browserFormIds.includes(csvForm.id),
+        `The ${fixture} fixture uses a separate form`);
+      browserFormIds.push(csvForm.id);
+    }
+    const [republishFormId, readableFormId, historicalFormId] = browserFormIds;
+    const csvFixture = await prepareCsvFixture(readableFormId, 'Staging guest list');
+    const historicalFixture = await prepareHistoricalCsvFixture(historicalFormId, 'Staging guest count ' + randomUUID());
+    await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, republishFormId, csvFixture, historicalFixture });
+  }
+
   journeyPassed = true;
 } finally {
   try {

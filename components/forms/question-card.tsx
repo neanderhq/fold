@@ -17,8 +17,19 @@ type Props = {
 
 export function QuestionCard(props: Props) {
   const { block, controllers, index, count, expanded, disabled } = props;
+  const showVisibilitySettings = !isContent(block) && (controllers.length > 0 || Boolean(block.followUp));
+  const showNumberLimits = block.type === "number" || block.type === "rating";
   const controller = controllers.find(item => item.id === block.followUp?.controllerId);
   const hasMatchingAnswer = Boolean(controller?.options?.includes(block.followUp?.equals ?? ""));
+  const visibilitySummary = block.followUp
+    ? controller && hasMatchingAnswer
+      ? `When “${controller.label || "Untitled question"}” is “${block.followUp.equals}”`
+      : "Condition needs attention"
+    : "";
+  const numberLimits = [
+    block.min === undefined ? "" : `Minimum ${block.min}`,
+    block.max === undefined ? "" : `Maximum ${block.max}`,
+  ].filter(Boolean).join(", ");
   const selectClass = "h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring";
   const Icon = typeIcons[block.type];
   const labelId = index === 0 ? "question" : `label-${block.id}`;
@@ -52,7 +63,13 @@ export function QuestionCard(props: Props) {
           props.onChange({ id: block.id, type, label: block.label, required: !["heading", "description"].includes(type) && block.required, description: block.description, startsPage: block.startsPage, followUp: type === "heading" || type === "description" ? undefined : block.followUp,
             ...(isChoice(type) ? { options: block.options ?? ["Option 1", "Option 2"] } : {}), ...(type === "rating" ? { min: 1, max: 5 } : {}) });
         }} />
-        {!isContent(block) && (controllers.length > 0 || block.followUp) && <div className="space-y-3 border-t pt-3">
+        {!isContent(block) && <div className="space-y-2"><Label htmlFor={`description-${block.id}`}>Help text</Label><Textarea id={`description-${block.id}`} value={block.description ?? ""} disabled={disabled} maxLength={2000} onChange={event => update({ description: event.target.value })} /></div>}
+      </div></details>
+    </div>}
+    {(showVisibilitySettings || showNumberLimits) && <div className="fold-question-constraints">
+      {showVisibilitySettings && <details>
+        <summary>Visibility{visibilitySummary && <> <span>{visibilitySummary}</span></>}</summary>
+        <div className="space-y-3 pb-3">
           <div className="space-y-2">
             <Label htmlFor={`controller-${block.id}`}>Show this question when</Label>
             <select id={`controller-${block.id}`} className={selectClass} disabled={disabled} value={controller?.id ?? (block.followUp ? "invalid" : "")} onChange={event => {
@@ -72,10 +89,18 @@ export function QuestionCard(props: Props) {
             </select>
           </div>}
           {block.followUp && (!controller || !hasMatchingAnswer) && <p role="status" className="text-sm text-destructive">Choose an earlier unconditional choice on this page and an existing answer, or set this question to Always visible.</p>}
-        </div>}
-        {!isContent(block) && <div className="space-y-2"><Label htmlFor={`description-${block.id}`}>Help text</Label><Textarea id={`description-${block.id}`} value={block.description ?? ""} disabled={disabled} maxLength={2000} onChange={event => update({ description: event.target.value })} /></div>}
-        {(block.type === "number" || block.type === "rating") && <div className="grid grid-cols-2 gap-3">{(["min", "max"] as const).map(bound => <div key={bound} className="space-y-2"><Label htmlFor={`${bound}-${block.id}`}>{bound === "min" ? "Minimum" : "Maximum"}</Label><Input id={`${bound}-${block.id}`} type="number" step={block.type === "rating" ? 1 : "any"} value={block[bound] ?? ""} disabled={disabled} onChange={event => update({ [bound]: event.target.value === "" ? undefined : Number(event.target.value) })} /></div>)}</div>}
-      </div></details>
+        </div>
+      </details>}
+      {showNumberLimits && <details>
+        <summary>Number limits{numberLimits && <> <span>{numberLimits}</span></>}</summary>
+        <div className="grid grid-cols-2 gap-3 pb-3">
+          {(["min", "max"] as const).map(bound => <div key={bound} className="min-w-0 space-y-2">
+            <Label htmlFor={`${bound}-${block.id}`}>{bound === "min" ? "Minimum" : "Maximum"}</Label>
+            <Input id={`${bound}-${block.id}`} type="number" step={block.type === "rating" ? 1 : "any"} value={block[bound] ?? ""} disabled={disabled}
+              onChange={event => update({ [bound]: event.target.value === "" ? undefined : Number(event.target.value) })} />
+          </div>)}
+        </div>
+      </details>}
     </div>}
   </section>;
 }
