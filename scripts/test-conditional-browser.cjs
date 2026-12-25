@@ -113,10 +113,16 @@ async function main() {
     const includeStatus = responses.getByRole("checkbox", { name: "Include answer status" });
     await includeStatus.waitFor();
     assert.equal(await includeStatus.isChecked(), false);
+    const exportButton = responses.getByRole("button", { name: "Export CSV", exact: true });
+    const guideId = await exportButton.getAttribute("aria-describedby");
+    assert.ok(guideId);
+    const exportGuide = responses.locator(`[id=${JSON.stringify(guideId)}]`);
+    await exportGuide.waitFor();
+    assert.match(await exportGuide.innerText(), /\bIDs?\b|identifier/i);
     await includeStatus.check();
     const [download] = await Promise.all([
       responses.waitForEvent("download"),
-      responses.getByRole("button", { name: "Export CSV", exact: true }).click(),
+      exportButton.click(),
     ]);
     const csv = readFileSync(await download.path(), "utf8");
     assert.ok(csv.includes(`"Dietary details [${followUp.id}] status"`));
