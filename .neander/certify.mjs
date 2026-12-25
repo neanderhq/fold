@@ -117,6 +117,7 @@ cookie = originalCookie;
 assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
+let browserFormId;
 let emailId;
 let replacementPassword;
 let journeyPassed = false;
@@ -139,8 +140,16 @@ try {
 
   // The staging runner mounts /certification-browser/probe.mjs for this journey.
   if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    // The browser stores responses. Keep them out of the CSV fixture.
+    const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
+    assert.ok(browserForm.id);
+    browserFormId = browserForm.id;
+    const browserPath = `/api/forms/${browserFormId}`;
+    const browserTitle = 'Staging republish review ' + randomUUID();
+    await app(browserPath + '/rename', 200, 'POST', { title: browserTitle });
+    await app(browserPath + '/publish', 200, 'POST', {});
     const { checkDashboard } = await import('/clone-browser.mjs');
-    await checkDashboard(origin.origin, cookie, title, formId);
+    await checkDashboard(origin.origin, cookie, browserTitle, browserFormId);
   }
 
   const revisedTitle = title + ' revised';
@@ -186,7 +195,11 @@ try {
         if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
           cookie = await signInOwner(replacementPassword, user.id, originalCookie);
         }
-        await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+        try {
+          await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
+        } finally {
+          if (browserFormId) await app(`/api/forms/${browserFormId}/archive`, 200, 'POST', {});
+        }
       }
     } finally {
       await app('/api/auth/sign-out', 200, 'POST', {});
