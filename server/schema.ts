@@ -69,6 +69,8 @@ export const responseDeliveries = pgTable("response_deliveries", {
   alertPayload: jsonb("alert_payload"),
   mailKey: text("mail_key"),
   cancelRequested: boolean("cancel_requested").notNull().default(false),
+  alertClaimToken: uuid("alert_claim_token"),
+  alertClaimExpiresAt: timestamp("alert_claim_expires_at", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   primaryKey({ columns: [table.responseId, table.kind] }),

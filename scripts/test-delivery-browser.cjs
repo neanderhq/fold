@@ -25,6 +25,23 @@ async function setMode(mode) {
 }
 const ledger = () => fetch(mail + "/fixture/requests").then(response => response.json());
 const alertKey = id => "fold-response-alert-" + id;
+async function waitForGate(gate) {
+  const signal = AbortSignal.timeout(4000);
+  while (!(await (await fetch(gate, { signal })).json()).entered) {
+    await delay(25, undefined, { signal });
+  }
+}
+
+async function waitForClaimRelease(db, responseId) {
+  const signal = AbortSignal.timeout(6000);
+  while ((await db.query(
+    "SELECT alert_claim_token FROM response_deliveries WHERE response_id = $1 AND kind = 'alert'",
+    [responseId],
+  )).rows[0]?.alert_claim_token) {
+    await delay(25, undefined, { signal });
+  }
+}
+
 async function setCancellation(key, mode) {
   const response = await fetch(mail + "/fixture/cancellation", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, mode }),
@@ -94,6 +111,7 @@ async function main() {
       } }));
     }
     const form = await json(await owner.request.post("/api/forms", { headers, data: {} }), 201);
+    const unrelatedForm = await json(await other.request.post("/api/forms", { headers, data: {} }), 201);
     const formPath = `/api/forms/${form.id}`, publicPath = `/api/public/forms/${form.id}`, settingsPath = formPath + "/integrations";
     const question = form.draft.question.id;
     const consent = { id: randomUUID(), type: "consent", label: "I agree to receive workshop updates.", required: true };
@@ -173,7 +191,22 @@ async function main() {
     revision = current.revision;
     assert.equal((await submit("")).status(), 400);
     assert.equal((await events(ownerEmail, "New Neander Form Builder response")).length, 0);
-    const accepted = await submitAndFind();
+    const sendGate = mail + "/fixture/recovery-gates/mail";
+    assert.equal((await fetch(sendGate, { method: "PUT", body: JSON.stringify({ recipient: ownerEmail }) })).status, 204);
+    let accepted;
+    try {
+      accepted = await submitAndFind();
+      await waitForGate(sendGate);
+      const [{ open }] = (await db.query(`
+        SELECT count(*)::int AS open FROM pg_stat_activity
+        WHERE datname = current_database() AND state LIKE 'idle in transaction%'
+      `)).rows;
+      assert.equal(open, 0, "No database transaction is held while managed alert mail is paused");
+      const unrelated = await json(await other.request.get(`/api/forms/${unrelatedForm.id}`, { timeout: 2500 }));
+      assert.equal(unrelated.id, unrelatedForm.id, "An unrelated workspace can read its form during alert delivery");
+    } finally {
+      assert.equal((await fetch(sendGate, { method: "DELETE" })).status, 204);
+    }
     assert.equal(accepted.answers[consent.id], true);
     assert.deepEqual(accepted.schemaSnapshot.blocks[1], current.blocks[1]);
     await waitFor(accepted.id, "queued");
@@ -189,6 +222,7 @@ async function main() {
     assert.equal((await other.request.get(formPath + "/responses/" + accepted.id)).status(), 404);
     await json(await perform({ action: "retry", responseId: accepted.id, kind: "alert" }), 409);
     assert.equal((await events(ownerEmail, "New Neander Form Builder response")).length, 1);
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === alertKey(accepted.id)).length, 1);
 
     await setMode("rejected");
     const failed = await submitAndFind("Another private response");
@@ -333,6 +367,29 @@ async function main() {
     await page.getByRole("status", { name: "Sheets status" }).getByText("Google Sheets sync paused").waitFor();
     assert.equal((await perform({ action: "sheets-start" })).status(), 409);
     assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 15);
+
+    await setMode("drop");
+    const interrupted = await submitAndFind("Opt out while a receipt lookup is pending");
+    const interruptedKey = alertKey(interrupted.id);
+    await waitForClaimRelease(db, interrupted.id);
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1);
+    await setMode("ok");
+    const statusGate = mail + "/fixture/alert-gates/status";
+    assert.equal((await fetch(statusGate, { method: "PUT", body: JSON.stringify({ key: interruptedKey }) })).status, 204);
+    const checking = check(interrupted.id);
+    void checking.catch(() => {});
+    try {
+      await waitForGate(statusGate);
+      await json(await owner.request.post(settingsPath, { headers, data: { action: "alert-disable" }, timeout: 2500 }));
+    } finally {
+      assert.equal((await fetch(statusGate, { method: "DELETE" })).status, 204);
+      await checking;
+    }
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1,
+      "Opt-out during a missing-receipt lookup prevents a new POST");
+    assert.equal((await events(ownerEmail, "New Neander Form Builder response")).filter(row => row.key === interruptedKey).length, 0);
+    console.log("FOLD_ALERT_CONCURRENCY_PASSED: unrelated workspace read, one logical send, and opt-out during receipt lookup");
+
     if (restartFile) {
       await json(await perform({ action: "alert-start" }));
       await setMode("drop");
@@ -343,6 +400,7 @@ async function main() {
       const [job] = (await db.query("SELECT state,payload FROM mail_jobs WHERE key=$1", [droppedKey])).rows;
       assert.equal(job.state, "unconfirmed");
       assert.ok(job.payload && !job.payload.includes(dropped.id));
+      await waitForClaimRelease(db, dropped.id);
       await setCancellation(alertKey(compatibility[1].id), "available");
       writeFileSync(restartFile, JSON.stringify({ settingsPath, key: droppedKey, responseId: dropped.id,
         cancelResponseId: compatibility[1].id,

@@ -53,15 +53,16 @@ export function parseMailReceipt(value: unknown): MailReceipt | null {
   }
 }
 
-export function mailRequest(key: string, body?: string): Promise<MailReply> {
-  return requestReceipt(body === undefined ? "GET" : "POST", key, body);
+export function mailRequest(key: string, body?: string, authorizeSubmit?: () => Promise<boolean>): Promise<MailReply> {
+  return requestReceipt(body === undefined ? "GET" : "POST", key, body, authorizeSubmit);
 }
 
 export function cancelMailRequest(key: string): Promise<MailReply> {
   return requestReceipt("DELETE", key);
 }
 
-async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, body?: string): Promise<MailReply> {
+async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, body?: string,
+  authorizeSubmit?: () => Promise<boolean>): Promise<MailReply> {
   const endpoint = emailEndpoint(), region = process.env.AWS_REGION;
   if (!endpoint || !region) return { status: "unavailable" };
   endpoint.pathname = endpoint.pathname.replace(/\/$/, "") + "/v1/send" + (method === "POST" ? "" : "/" + encodeURIComponent(key));
@@ -75,6 +76,7 @@ async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, bo
         ...(method === "POST" ? { "content-type": "application/json", "idempotency-key": key } : {}),
       },
     }));
+    if (method === "POST" && authorizeSubmit && !await authorizeSubmit()) return { status: "unavailable" };
     const response = await fetch(endpoint, { method, body, headers: request.headers,
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) });
     if (method !== "POST" && response.status === 404) return { status: "missing" };
