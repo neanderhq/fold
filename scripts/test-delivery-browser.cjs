@@ -210,11 +210,18 @@ async function main() {
     try {
       accepted = await submitAndFind();
       await waitForGate(sendGate);
-      const [{ open }] = (await db.query(`
-        SELECT count(*)::int AS open FROM pg_stat_activity
-        WHERE datname = current_database() AND state LIKE 'idle in transaction%'
-      `)).rows;
-      assert.equal(open, 0, "No database transaction is held while managed alert mail is paused");
+      // The POST starts inside the authorization transaction. Give its commit
+      // time to finish while the fixture still holds the provider response.
+      const deadline = Date.now() + 1000;
+      for (;;) {
+        const [{ open }] = (await db.query(`
+          SELECT count(*)::int AS open FROM pg_stat_activity
+          WHERE datname = current_database() AND state LIKE 'idle in transaction%'
+        `)).rows;
+        if (open === 0) break;
+        assert.ok(Date.now() < deadline, "No database transaction is held while managed alert mail is paused");
+        await delay(25);
+      }
       const unrelated = await json(await other.request.get(`/api/forms/${unrelatedForm.id}`, { timeout: 2500 }));
       assert.equal(unrelated.id, unrelatedForm.id, "An unrelated workspace can read its form during alert delivery");
     } finally {
@@ -414,6 +421,7 @@ async function main() {
         const waiting = AbortSignal.timeout(2500);
         async function waitForBlockedStatement(queryPattern) {
           for (;;) {
+            await db.query("SELECT pg_stat_clear_snapshot()");
             const [{ blocked }] = (await db.query(`
               SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database()
                 AND wait_event_type = 'Lock' AND query ILIKE $1) AS blocked
@@ -464,7 +472,7 @@ async function main() {
       handoff = true;
     }
     console.log("FOLD_MANAGED_DELIVERY_PASSED: signed receipts, owner scope, verification, protected link, rejection, expiry, malformed and uncertain outcomes, keyboard and opt-out");
-    console.log("FOLD_ALERT_CANCELLATION_PASSED: queued cancellation, rolling binding failures, late acceptance, tenant and legacy fences, and no replay after re-enabling");
+    console.log("FOLD_ALERT_CANCELLATION_PASSED: queued cancellation with an orphaned lease, rolling binding failures, late acceptance, tenant and legacy fences, and no replay after re-enabling");
     console.log("FOLD_ALERT_ACTIONS_PASSED: ten viewport/state checks, 44px hit targets, Tab and Enter, touch and axe");
   } finally {
     await setMode("ok");
