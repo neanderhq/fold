@@ -32,12 +32,12 @@ export async function checkBuilder(origin, cookie, { title, lodging, nights, rep
       const help = page.locator(`[id=${JSON.stringify(id)}]`);
       if (await help.isVisible()) guidance.push(await help.innerText());
     }
-    const description = guidance.join(' ');
+    const description = guidance.join(' ').replace(/\s+/g, ' ');
     check('csv-guidance-visible', guidance.length > 0);
     check('csv-guidance-describes-export',
-      /renam|reword|wording/i.test(description) && /column/i.test(description) &&
-      /default/i.test(description) && /\bIDs?\b|identifier/i.test(description) &&
-      /bracket|\[.*\]/i.test(description) && /blank|empty/i.test(description));
+      description.includes('Renamed questions can appear in multiple CSV columns.') &&
+      description.includes('With the default headings, matching IDs in brackets identify the same question.') &&
+      description.includes('If a cell is blank, check the column with the wording shown when that response was submitted.'));
 
     const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
     const csv = await readFile(await download.path(), 'utf8');

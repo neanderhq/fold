@@ -118,7 +118,11 @@ async function main() {
     assert.ok(guideId);
     const exportGuide = responses.locator(`[id=${JSON.stringify(guideId)}]`);
     await exportGuide.waitFor();
-    assert.match(await exportGuide.innerText(), /\bIDs?\b|identifier/i);
+    const description = (await exportGuide.innerText()).replace(/\s+/g, " ");
+    assert.match(description, /Renamed questions can appear in multiple CSV columns\./,
+      "Export CSV explains why a renamed question can have multiple columns");
+    assert.match(description, /With the default headings, matching IDs in brackets identify the same question\./,
+      "Export CSV explains how matching bracketed IDs link columns for the same question");
     await includeStatus.check();
     const [download] = await Promise.all([
       responses.waitForEvent("download"),
