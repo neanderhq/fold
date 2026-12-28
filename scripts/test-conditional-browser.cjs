@@ -113,10 +113,20 @@ async function main() {
     const includeStatus = responses.getByRole("checkbox", { name: "Include answer status" });
     await includeStatus.waitFor();
     assert.equal(await includeStatus.isChecked(), false);
+    const exportButton = responses.getByRole("button", { name: "Export CSV", exact: true });
+    const guideId = await exportButton.getAttribute("aria-describedby");
+    assert.ok(guideId);
+    const exportGuide = responses.locator(`[id=${JSON.stringify(guideId)}]`);
+    await exportGuide.waitFor();
+    const description = (await exportGuide.innerText()).replace(/\s+/g, " ");
+    assert.match(description, /Renamed questions can appear in multiple CSV columns\./,
+      "Export CSV explains why a renamed question can have multiple columns");
+    assert.match(description, /With the default headings, matching IDs in brackets identify the same question\./,
+      "Export CSV explains how matching bracketed IDs link columns for the same question");
     await includeStatus.check();
     const [download] = await Promise.all([
       responses.waitForEvent("download"),
-      responses.getByRole("button", { name: "Export CSV", exact: true }).click(),
+      exportButton.click(),
     ]);
     const csv = readFileSync(await download.path(), "utf8");
     assert.ok(csv.includes(`"Dietary details [${followUp.id}] status"`));

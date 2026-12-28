@@ -122,6 +122,27 @@ async function checkResponseExport(formId, title) {
   ], 'Staged CSV distinguishes hidden, visible unanswered and absent from the form version');
 }
 
+async function prepareHistoricalCsvFixture(formId, title) {
+  const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
+  const guestCount = { id: randomUUID(), type: 'number', label: 'Guest count', required: true };
+  const sameLabel = { ...guestCount, id: randomUUID(), label: 'Number of guests' };
+
+  await app(path, 200, 'PATCH', { title, blocks: [guestCount] });
+  await app(path + '/publish', 200, 'POST', {});
+  const published = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+  await app(publicPath, 201, 'POST', { revision: published.revision, answers: { [guestCount.id]: 2 } }, null);
+
+  await app(path, 200, 'PATCH', { title, blocks: [{ ...guestCount, label: 'Number of guests' }, sameLabel] });
+  const stillPublished = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+  assert.equal(stillPublished.blocks[0].label, 'Guest count', 'Saved question wording stays private');
+  await app(path + '/publish', 200, 'POST', {});
+  const republished = await (await app(publicPath, 200, 'GET', undefined, null)).json();
+  await app(publicPath, 201, 'POST', { revision: republished.revision, answers: { [guestCount.id]: 3, [sameLabel.id]: 4 } }, null);
+
+  return { formId, questionId: guestCount.id, otherQuestionId: sameLabel.id };
+}
+
 const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
@@ -137,7 +158,7 @@ cookie = originalCookie;
 assert.ok(cookie, 'Managed sign-up establishes a session');
 
 let formId;
-let browserFormId;
+const browserFormIds = [];
 let emailId;
 let replacementPassword;
 let journeyPassed = false;
@@ -149,10 +170,11 @@ try {
   assert.ok(form.id);
   formId = form.id;
   const path = `/api/forms/${formId}`;
+  const publicPath = `/api/public/forms/${formId}`;
   const title = 'Staging feedback ' + randomUUID();
   await app(path + '/rename', 200, 'POST', { title });
   await app(path + '/publish', 200, 'POST', {});
-  const published = await (await app(`/api/public/forms/${formId}`)).json();
+  const published = await (await app(publicPath)).json();
   assert.equal(published.title, title);
   const stored = await (await app(path)).json();
   assert.equal(stored.draft.title, title);
@@ -160,9 +182,11 @@ try {
 
   const revisedTitle = title + ' revised';
   await app(path + '/rename', 200, 'POST', { title: revisedTitle });
-  assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, title, 'Saved edits stay private');
+  const stillPublished = await (await app(publicPath)).json();
+  assert.equal(stillPublished.title, title, 'Saved edits stay private');
   await app(path + '/publish', 200, 'POST', {});
-  assert.equal((await (await app(`/api/public/forms/${formId}`)).json()).title, revisedTitle, 'The owner can republish');
+  const republished = await (await app(publicPath)).json();
+  assert.equal(republished.title, revisedTitle, 'The owner can republish');
   await checkResponseExport(formId, revisedTitle);
 
   const existing = new Set((await mailbox('/messages'))['hydra:member'].map(message => message.id));
@@ -202,18 +226,22 @@ try {
     // The republish journey stores responses on its own form.
     const browserForm = await (await app('/api/forms', 201, 'POST', { starter: 'feedback' })).json();
     assert.ok(browserForm.id);
-    browserFormId = browserForm.id;
-    await app(`/api/forms/${browserFormId}/rename`, 200, 'POST', { title: 'Staging republish review ' + randomUUID() });
-    await app(`/api/forms/${browserFormId}/publish`, 200, 'POST', {});
+    browserFormIds.push(browserForm.id);
+    const browserPath = `/api/forms/${browserForm.id}`;
+    const browserTitle = 'Staging republish review ' + randomUUID();
+    await app(browserPath + '/rename', 200, 'POST', { title: browserTitle });
+    await app(browserPath + '/publish', 200, 'POST', {});
 
-    const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
-    assert.ok(csvForm.id);
-    try {
-      const csvFixture = await prepareCsvFixture(csvForm.id, 'Staging guest list');
-      await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, republishFormId: browserFormId, csvFixture });
-    } finally {
-      await app(`/api/forms/${csvForm.id}/archive`, 200, 'POST', {});
+    for (const fixture of ['readable headings', 'historical responses']) {
+      const csvForm = await (await app('/api/forms', 201, 'POST', {})).json();
+      assert.ok(csvForm.id && csvForm.id !== formId && !browserFormIds.includes(csvForm.id),
+        `The ${fixture} fixture uses a separate form`);
+      browserFormIds.push(csvForm.id);
     }
+    const [republishFormId, readableFormId, historicalFormId] = browserFormIds;
+    const csvFixture = await prepareCsvFixture(readableFormId, 'Staging guest list');
+    const historicalFixture = await prepareHistoricalCsvFixture(historicalFormId, 'Staging guest count ' + randomUUID());
+    await checkBuilder(origin.origin, cookie, { title: revisedTitle, lodging, nights, republishFormId, csvFixture, historicalFixture });
   }
 
   journeyPassed = true;
@@ -225,11 +253,11 @@ try {
         if (replacementPassword && cookie === originalCookie && (await getSession())?.user?.id !== user.id) {
           cookie = await signInOwner(replacementPassword, user.id, originalCookie);
         }
-        try {
-          await app(`/api/forms/${formId}/archive`, 200, 'POST', {});
-        } finally {
-          if (browserFormId) await app(`/api/forms/${browserFormId}/archive`, 200, 'POST', {});
-        }
+        const archives = await Promise.allSettled(
+          [formId, ...browserFormIds].map(id => app(`/api/forms/${id}/archive`, 200, 'POST', {})),
+        );
+        const failure = archives.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
       }
     } finally {
       await app('/api/auth/sign-out', 200, 'POST', {});

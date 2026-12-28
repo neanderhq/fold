@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DateFilter } from "./date-filter";
 import { api } from "@/lib/api-client";
 import { answerText, blocksOf, isBlockVisible, isContent } from "@/lib/form-schema";
@@ -18,6 +18,7 @@ type ResponsePage = { records: SavedResponse[]; total: number; page: number; pag
 type CsvExport = { query: string; path: string; part: number };
 
 export function Responses({ id, initialResponseId }: { id: string; initialResponseId?: string }) {
+  const exportHelpId = useId();
   const [result, setResult] = useState<ResponsePage>({ records: [], total: 0, page: 1, pageSize: 20 });
   const [selected, setSelected] = useState<SavedResponse | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -107,25 +108,34 @@ export function Responses({ id, initialResponseId }: { id: string; initialRespon
   }
   return <OwnerShell navigation={<FormNav id={id} active="responses" />}>
     <div className="mb-8 flex flex-wrap items-start justify-between gap-4">
-      <div><h1 className="text-2xl font-semibold tracking-tight">Responses</h1><p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p></div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Label className="gap-2">
-          <input type="checkbox" className="size-4 accent-primary" checked={readableHeadings} disabled={exporting} onChange={event => {
-            setReadableHeadings(event.target.checked);
-            setCsvExport(null);
-          }} />
-          Readable CSV headings
-        </Label>
-        <Label>
-          <input type="checkbox" className="size-4 accent-primary" checked={includeAnswerStatus} disabled={exporting} onChange={event => {
-            setIncludeAnswerStatus(event.target.checked);
-            setCsvExport(null);
-          }} />
-          Include answer status
-        </Label>
-        <Button variant="outline" onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>
-          {exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}
-        </Button>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Responses</h1>
+        <p className="mt-3 text-muted-foreground">Original questions and answers, preserved with every submission.</p>
+      </div>
+      <div className="flex max-w-sm flex-col items-start gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <Label className="gap-2">
+            <input type="checkbox" className="size-4 accent-primary" checked={readableHeadings} disabled={exporting} onChange={event => {
+              setReadableHeadings(event.target.checked);
+              setCsvExport(null);
+            }} />
+            Readable CSV headings
+          </Label>
+          <Label>
+            <input type="checkbox" className="size-4 accent-primary" checked={includeAnswerStatus} disabled={exporting} onChange={event => {
+              setIncludeAnswerStatus(event.target.checked);
+              setCsvExport(null);
+            }} />
+            Include answer status
+          </Label>
+          <Button variant="outline" aria-describedby={exportHelpId} onClick={exportCsv} disabled={exporting || loading || Boolean(loadError)}>
+            {exporting ? "Preparing CSV…" : continuation ? "Download next CSV" : "Export CSV"}
+          </Button>
+        </div>
+        <p id={exportHelpId} className="text-sm text-muted-foreground">
+          Renamed questions can appear in multiple CSV columns. With the default headings, matching IDs in brackets identify the same question.
+          If a cell is blank, check the column with the wording shown when that response was submitted.
+        </p>
       </div>
     </div>
     <form className="mb-8 grid items-end gap-4 sm:grid-cols-2 lg:grid-cols-4" onSubmit={(event) => { event.preventDefault(); filter(1); }}><div className="space-y-2"><Label htmlFor="search">Search responses</Label><Input id="search" value={search} maxLength={200} onChange={(event) => setSearch(event.target.value)} placeholder="Answers or historical labels" /></div><div className="space-y-2"><Label htmlFor="from">From (UTC)</Label><DateFilter id="from" value={from} max={to} onChange={setFrom} /></div><div className="space-y-2"><Label htmlFor="to">To (UTC)</Label><DateFilter id="to" value={to} min={from} onChange={setTo} /></div><Button>Apply filters</Button></form>
