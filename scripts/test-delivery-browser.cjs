@@ -69,10 +69,23 @@ async function resume() {
     const retry = () => owner.request.post(record.settingsPath, {
       headers: { origin }, data: { action: "retry", responseId: record.responseId, kind: "alert" },
     });
+    assert.equal((await json(await retry())).status, "uncertain");
+    assert.equal((await ledger()).filter(row => row.key === record.key && row.method === "POST").length, 1,
+      "A still-active claim suppresses replay after restart");
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_expires_at = now() - interval '1 second'
+      WHERE response_id = $1 AND kind = 'alert'
+    `, [record.responseId]);
     const claims = await Promise.all([retry(), retry(), retry()]);
     assert.ok(claims.every(response => [200, 409].includes(response.status())));
-    const activity = await json(await owner.request.get(record.settingsPath));
-    assert.equal(activity.recent.find(row => row.responseId === record.responseId).status, "accepted");
+    const readStatus = async () => {
+      const activity = await json(await owner.request.get(record.settingsPath));
+      return activity.recent.find(row => row.responseId === record.responseId).status;
+    };
+    // Concurrent requests may all share the in-flight POST. Its first receipt
+    // can be queued, so check provider acceptance separately when needed.
+    if (await readStatus() === "queued") await json(await retry());
+    assert.equal(await readStatus(), "accepted");
     const attempts = (await ledger()).filter(row => row.key === record.key && row.method === "POST");
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].body, attempts[1].body);
@@ -256,6 +269,7 @@ async function main() {
     await waitFor(lost.id, "uncertain");
     const key = "fold-response-alert-" + lost.id;
     for (let i = 0; i < 30 && !(await ledger()).some(row => row.key === key); i++) await delay(100);
+    await waitForClaimRelease(db, lost.id);
     assert.equal((await check(lost.id)).status, "uncertain");
     assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === key).length, 1);
     await page.reload();
@@ -312,6 +326,7 @@ async function main() {
     await setMode("drop");
     const missing = await submitAndFind("Unknown POST with no receipt before opt-out");
     await waitFor(missing.id, "uncertain");
+    await waitForClaimRelease(db, missing.id);
     const [legacy] = (await db.query(`
       INSERT INTO responses (form_id, schema_snapshot, answers)
       SELECT form_id, schema_snapshot, answers FROM responses WHERE id = $1 RETURNING id
@@ -371,6 +386,7 @@ async function main() {
     await setMode("drop");
     const interrupted = await submitAndFind("Opt out while a receipt lookup is pending");
     const interruptedKey = alertKey(interrupted.id);
+    await waitFor(interrupted.id, "uncertain");
     await waitForClaimRelease(db, interrupted.id);
     assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1);
     await setMode("ok");
@@ -401,6 +417,12 @@ async function main() {
       assert.equal(job.state, "unconfirmed");
       assert.ok(job.payload && !job.payload.includes(dropped.id));
       await waitForClaimRelease(db, dropped.id);
+      // Simulate a stopped worker after the original POST but before it
+      // released its claim. Resume checks recovery after the claim expires.
+      await db.query(`
+        UPDATE response_deliveries SET alert_claim_token = $1, alert_claim_expires_at = now() + interval '1 hour'
+        WHERE response_id = $2 AND kind = 'alert'
+      `, [randomUUID(), dropped.id]);
       await setCancellation(alertKey(compatibility[1].id), "available");
       writeFileSync(restartFile, JSON.stringify({ settingsPath, key: droppedKey, responseId: dropped.id,
         cancelResponseId: compatibility[1].id,
