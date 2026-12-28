@@ -132,27 +132,38 @@ function alertRecord(formId: string, responseId: string) {
 }
 
 export async function cancelRequestedAlerts(formId: string, rows: { responseId: string }[]) {
-  if (!mailConfigured()) return;
+  if (!mailConfigured() || !rows.length) return;
   const db = getDb();
-  for (let index = 0; index < rows.length; index += 5) {
-    await Promise.all(rows.slice(index, index + 5).map(async ({ responseId }) => {
-      try {
-        const record = and(alertRecord(formId, responseId), eq(responseDeliveries.cancelRequested, true),
-          inArray(responseDeliveries.status, ["queued", "uncertain"]));
-        // A still-unconfirmed request might be in flight. Wait for its lease
-        // without holding a connection, then reconcile even if it never finishes.
-        for (;;) {
-          const [row] = await db.select({ expiresAt: responseDeliveries.alertClaimExpiresAt })
-            .from(responseDeliveries).where(record);
-          if (!row) return;
-          const remaining = (row.expiresAt?.getTime() ?? 0) - Date.now();
-          if (remaining <= 0) break;
-          await delay(Math.min(remaining, 1000));
-        }
-        await dispatchAlert(formId, responseId, null, true);
+  let pending = rows.map(row => row.responseId);
+  while (pending.length) {
+    const candidates = await db.select({
+      responseId: responseDeliveries.responseId, expiresAt: responseDeliveries.alertClaimExpiresAt,
+    }).from(responseDeliveries).where(and(eq(responseDeliveries.formId, formId),
+      eq(responseDeliveries.kind, "alert"), eq(responseDeliveries.cancelRequested, true),
+      inArray(responseDeliveries.status, ["queued", "uncertain"]),
+      sql`${responseDeliveries.responseId} = any(${sql.param(pending)}::uuid[])`));
+    const now = Date.now();
+    const ready: string[] = [];
+    pending = [];
+    let wait = 1000;
+    for (const { responseId, expiresAt } of candidates) {
+      const remaining = (expiresAt?.getTime() ?? 0) - now;
+      if (remaining > 0) {
+        pending.push(responseId);
+        wait = Math.min(wait, remaining);
+      } else {
+        ready.push(responseId);
       }
-      catch { console.error("A Fold alert cancellation remains unresolved."); }
-    }));
+    }
+    // An unconfirmed send may still be in flight. Wait for its lease only
+    // after processing ready cancellations, without holding a connection.
+    if (!ready.length && pending.length) await delay(wait);
+    for (let index = 0; index < ready.length; index += 5) {
+      await Promise.all(ready.slice(index, index + 5).map(async responseId => {
+        try { await dispatchAlert(formId, responseId, null, true); }
+        catch { console.error("A Fold alert cancellation remains unresolved."); }
+      }));
+    }
   }
 }
 

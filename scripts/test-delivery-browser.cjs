@@ -317,15 +317,15 @@ async function main() {
     await waitFor(unretired.id, "queued");
     await check(unretired.id);
     await waitFor(unretired.id, "rejected");
-    await setMode("queued");
-    const platformQueued = await submitAndFind("Already queued before opt-out");
-    await waitFor(platformQueued.id, "queued");
-    // Represent a status-check worker that stopped before releasing its lease.
-    // Disable must cancel the provider's queued alert before this lease expires.
+    await setMode("drop");
+    const missing = await submitAndFind("Unknown POST with no receipt before opt-out");
+    await waitFor(missing.id, "uncertain");
+    await waitForClaimRelease(db, missing.id);
     await db.query(`
       UPDATE response_deliveries SET alert_claim_token = $1, alert_claim_expires_at = now() + interval '1 minute'
       WHERE response_id = $2 AND kind = 'alert'
-    `, [randomUUID(), platformQueued.id]);
+    `, [randomUUID(), missing.id]);
+    await setMode("queued");
     const compatibility = [];
     for (const mode of ["absent", "denied", "malformed"]) {
       const row = await submitAndFind("Cancellation route " + mode);
@@ -336,10 +336,14 @@ async function main() {
     const claimed = await submitAndFind("Worker already claimed the alert");
     await waitFor(claimed.id, "queued");
     await settle(alertKey(claimed.id), "uncertain");
-    await setMode("drop");
-    const missing = await submitAndFind("Unknown POST with no receipt before opt-out");
-    await waitFor(missing.id, "uncertain");
-    await waitForClaimRelease(db, missing.id);
+    // This sixth managed cancellation must run while the first alert is
+    // still awaiting lease expiry, even though it has an orphaned claim too.
+    const platformQueued = await submitAndFind("Already queued before opt-out");
+    await waitFor(platformQueued.id, "queued");
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_token = $1, alert_claim_expires_at = now() + interval '1 minute'
+      WHERE response_id = $2 AND kind = 'alert'
+    `, [randomUUID(), platformQueued.id]);
     const [legacy] = (await db.query(`
       INSERT INTO responses (form_id, schema_snapshot, answers)
       SELECT form_id, schema_snapshot, answers FROM responses WHERE id = $1 RETURNING id
@@ -360,6 +364,21 @@ async function main() {
     const queuedAttempts = (await ledger()).filter(row => row.key === alertKey(platformQueued.id));
     assert.equal(queuedAttempts.filter(row => row.method === "POST").length, 1);
     assert.ok(queuedAttempts.some(row => row.method === "DELETE"), "Opt-out directly reconciles the orphaned queued alert");
+    const { rows: [waiting] } = await db.query(`
+      SELECT cancel_requested, alert_claim_expires_at > now() AS active FROM response_deliveries
+      WHERE response_id = $1 AND kind = 'alert'
+    `, [missing.id]);
+    assert.deepEqual(waiting, { cancel_requested: true, active: true });
+    assert.ok(!(await ledger()).some(row => row.key === alertKey(missing.id) && row.method === "DELETE"));
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_expires_at = now() - interval '1 second'
+      WHERE response_id = $1 AND kind = 'alert'
+    `, [missing.id]);
+    for (let i = 0; i < 30 && !(await ledger()).some(row => row.key === alertKey(missing.id) && row.method === "DELETE"); i++) {
+      await delay(100);
+    }
+    assert.ok((await ledger()).some(row => row.key === alertKey(missing.id) && row.method === "DELETE"),
+      "The same opt-out reconciles the unconfirmed alert after its lease expires");
     await waitFor(claimed.id, "uncertain");
     await page.reload();
     const activityFor = id => page.getByRole("listitem").filter({
@@ -472,7 +491,7 @@ async function main() {
       handoff = true;
     }
     console.log("FOLD_MANAGED_DELIVERY_PASSED: signed receipts, owner scope, verification, protected link, rejection, expiry, malformed and uncertain outcomes, keyboard and opt-out");
-    console.log("FOLD_ALERT_CANCELLATION_PASSED: queued cancellation with an orphaned lease, rolling binding failures, late acceptance, tenant and legacy fences, and no replay after re-enabling");
+    console.log("FOLD_ALERT_CANCELLATION_PASSED: ready queued alerts bypass active leases, expired claims reconcile, and compatibility and opt-out fences hold");
     console.log("FOLD_ALERT_ACTIONS_PASSED: ten viewport/state checks, 44px hit targets, Tab and Enter, touch and axe");
   } finally {
     await setMode("ok");
