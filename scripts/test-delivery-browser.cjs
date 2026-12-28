@@ -25,6 +25,23 @@ async function setMode(mode) {
 }
 const ledger = () => fetch(mail + "/fixture/requests").then(response => response.json());
 const alertKey = id => "fold-response-alert-" + id;
+async function waitForGate(gate) {
+  const signal = AbortSignal.timeout(4000);
+  while (!(await (await fetch(gate, { signal })).json()).entered) {
+    await delay(25, undefined, { signal });
+  }
+}
+
+async function waitForClaimRelease(db, responseId) {
+  const signal = AbortSignal.timeout(6000);
+  while ((await db.query(
+    "SELECT alert_claim_token FROM response_deliveries WHERE response_id = $1 AND kind = 'alert'",
+    [responseId],
+  )).rows[0]?.alert_claim_token) {
+    await delay(25, undefined, { signal });
+  }
+}
+
 async function setCancellation(key, mode) {
   const response = await fetch(mail + "/fixture/cancellation", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, mode }),
@@ -52,10 +69,23 @@ async function resume() {
     const retry = () => owner.request.post(record.settingsPath, {
       headers: { origin }, data: { action: "retry", responseId: record.responseId, kind: "alert" },
     });
+    assert.equal((await json(await retry())).status, "uncertain");
+    assert.equal((await ledger()).filter(row => row.key === record.key && row.method === "POST").length, 1,
+      "A still-active claim suppresses replay after restart");
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_expires_at = now() - interval '1 second'
+      WHERE response_id = $1 AND kind = 'alert'
+    `, [record.responseId]);
     const claims = await Promise.all([retry(), retry(), retry()]);
     assert.ok(claims.every(response => [200, 409].includes(response.status())));
-    const activity = await json(await owner.request.get(record.settingsPath));
-    assert.equal(activity.recent.find(row => row.responseId === record.responseId).status, "accepted");
+    const readStatus = async () => {
+      const activity = await json(await owner.request.get(record.settingsPath));
+      return activity.recent.find(row => row.responseId === record.responseId).status;
+    };
+    // Concurrent requests may all share the in-flight POST. Its first receipt
+    // can be queued, so check provider acceptance separately when needed.
+    if (await readStatus() === "queued") await json(await retry());
+    assert.equal(await readStatus(), "accepted");
     const attempts = (await ledger()).filter(row => row.key === record.key && row.method === "POST");
     assert.equal(attempts.length, 2);
     assert.equal(attempts[0].body, attempts[1].body);
@@ -94,6 +124,7 @@ async function main() {
       } }));
     }
     const form = await json(await owner.request.post("/api/forms", { headers, data: {} }), 201);
+    const unrelatedForm = await json(await other.request.post("/api/forms", { headers, data: {} }), 201);
     const formPath = `/api/forms/${form.id}`, publicPath = `/api/public/forms/${form.id}`, settingsPath = formPath + "/integrations";
     const question = form.draft.question.id;
     const consent = { id: randomUUID(), type: "consent", label: "I agree to receive workshop updates.", required: true };
@@ -173,7 +204,29 @@ async function main() {
     revision = current.revision;
     assert.equal((await submit("")).status(), 400);
     assert.equal((await events(ownerEmail, "New Neander Form Builder response")).length, 0);
-    const accepted = await submitAndFind();
+    const sendGate = mail + "/fixture/recovery-gates/mail";
+    assert.equal((await fetch(sendGate, { method: "PUT", body: JSON.stringify({ recipient: ownerEmail }) })).status, 204);
+    let accepted;
+    try {
+      accepted = await submitAndFind();
+      await waitForGate(sendGate);
+      // The POST starts inside the authorization transaction. Give its commit
+      // time to finish while the fixture still holds the provider response.
+      const deadline = Date.now() + 1000;
+      for (;;) {
+        const [{ open }] = (await db.query(`
+          SELECT count(*)::int AS open FROM pg_stat_activity
+          WHERE datname = current_database() AND state LIKE 'idle in transaction%'
+        `)).rows;
+        if (open === 0) break;
+        assert.ok(Date.now() < deadline, "No database transaction is held while managed alert mail is paused");
+        await delay(25);
+      }
+      const unrelated = await json(await other.request.get(`/api/forms/${unrelatedForm.id}`, { timeout: 2500 }));
+      assert.equal(unrelated.id, unrelatedForm.id, "An unrelated workspace can read its form during alert delivery");
+    } finally {
+      assert.equal((await fetch(sendGate, { method: "DELETE" })).status, 204);
+    }
     assert.equal(accepted.answers[consent.id], true);
     assert.deepEqual(accepted.schemaSnapshot.blocks[1], current.blocks[1]);
     await waitFor(accepted.id, "queued");
@@ -189,6 +242,7 @@ async function main() {
     assert.equal((await other.request.get(formPath + "/responses/" + accepted.id)).status(), 404);
     await json(await perform({ action: "retry", responseId: accepted.id, kind: "alert" }), 409);
     assert.equal((await events(ownerEmail, "New Neander Form Builder response")).length, 1);
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === alertKey(accepted.id)).length, 1);
 
     await setMode("rejected");
     const failed = await submitAndFind("Another private response");
@@ -222,6 +276,7 @@ async function main() {
     await waitFor(lost.id, "uncertain");
     const key = "fold-response-alert-" + lost.id;
     for (let i = 0; i < 30 && !(await ledger()).some(row => row.key === key); i++) await delay(100);
+    await waitForClaimRelease(db, lost.id);
     assert.equal((await check(lost.id)).status, "uncertain");
     assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === key).length, 1);
     await page.reload();
@@ -262,9 +317,15 @@ async function main() {
     await waitFor(unretired.id, "queued");
     await check(unretired.id);
     await waitFor(unretired.id, "rejected");
+    await setMode("drop");
+    const missing = await submitAndFind("Unknown POST with no receipt before opt-out");
+    await waitFor(missing.id, "uncertain");
+    await waitForClaimRelease(db, missing.id);
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_token = $1, alert_claim_expires_at = now() + interval '1 minute'
+      WHERE response_id = $2 AND kind = 'alert'
+    `, [randomUUID(), missing.id]);
     await setMode("queued");
-    const platformQueued = await submitAndFind("Already queued before opt-out");
-    await waitFor(platformQueued.id, "queued");
     const compatibility = [];
     for (const mode of ["absent", "denied", "malformed"]) {
       const row = await submitAndFind("Cancellation route " + mode);
@@ -275,9 +336,14 @@ async function main() {
     const claimed = await submitAndFind("Worker already claimed the alert");
     await waitFor(claimed.id, "queued");
     await settle(alertKey(claimed.id), "uncertain");
-    await setMode("drop");
-    const missing = await submitAndFind("Unknown POST with no receipt before opt-out");
-    await waitFor(missing.id, "uncertain");
+    // This sixth managed cancellation must run while the first alert is
+    // still awaiting lease expiry, even though it has an orphaned claim too.
+    const platformQueued = await submitAndFind("Already queued before opt-out");
+    await waitFor(platformQueued.id, "queued");
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_token = $1, alert_claim_expires_at = now() + interval '1 minute'
+      WHERE response_id = $2 AND kind = 'alert'
+    `, [randomUUID(), platformQueued.id]);
     const [legacy] = (await db.query(`
       INSERT INTO responses (form_id, schema_snapshot, answers)
       SELECT form_id, schema_snapshot, answers FROM responses WHERE id = $1 RETURNING id
@@ -295,6 +361,31 @@ async function main() {
     await status.getByText("Alerts off").waitFor();
     await waitFor(unretired.id, "cancelled");
     await waitFor(platformQueued.id, "cancelled");
+    const queuedAttempts = (await ledger()).filter(row => row.key === alertKey(platformQueued.id));
+    assert.equal(queuedAttempts.filter(row => row.method === "POST").length, 1);
+    assert.ok(queuedAttempts.some(row => row.method === "DELETE"), "Opt-out directly reconciles the orphaned queued alert");
+    const readyKeys = [platformQueued, claimed, ...compatibility].map(row => alertKey(row.id));
+    const cancellationSent = async () => {
+      const attempts = await ledger();
+      return readyKeys.every(key => attempts.some(row => row.key === key && row.method === "DELETE"));
+    };
+    for (let i = 0; i < 30 && !await cancellationSent(); i++) await delay(100);
+    assert.ok(await cancellationSent(), "All ready cancellations reach the provider before the unconfirmed lease expires");
+    const { rows: [waiting] } = await db.query(`
+      SELECT cancel_requested, alert_claim_expires_at > now() AS active FROM response_deliveries
+      WHERE response_id = $1 AND kind = 'alert'
+    `, [missing.id]);
+    assert.deepEqual(waiting, { cancel_requested: true, active: true });
+    assert.ok(!(await ledger()).some(row => row.key === alertKey(missing.id) && row.method === "DELETE"));
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_expires_at = now() - interval '1 second'
+      WHERE response_id = $1 AND kind = 'alert'
+    `, [missing.id]);
+    for (let i = 0; i < 30 && !(await ledger()).some(row => row.key === alertKey(missing.id) && row.method === "DELETE"); i++) {
+      await delay(100);
+    }
+    assert.ok((await ledger()).some(row => row.key === alertKey(missing.id) && row.method === "DELETE"),
+      "The same opt-out reconciles the unconfirmed alert after its lease expires");
     await waitFor(claimed.id, "uncertain");
     await page.reload();
     const activityFor = id => page.getByRole("listitem").filter({
@@ -333,6 +424,56 @@ async function main() {
     await page.getByRole("status", { name: "Sheets status" }).getByText("Google Sheets sync paused").waitFor();
     assert.equal((await perform({ action: "sheets-start" })).status(), 409);
     assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 15);
+
+    await setMode("drop");
+    const interrupted = await submitAndFind("Opt out while a receipt lookup is pending");
+    const interruptedKey = alertKey(interrupted.id);
+    await waitFor(interrupted.id, "uncertain");
+    await waitForClaimRelease(db, interrupted.id);
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1);
+    await setMode("ok");
+    const statusGate = mail + "/fixture/alert-gates/status";
+    assert.equal((await fetch(statusGate, { method: "PUT", body: JSON.stringify({ key: interruptedKey }) })).status, 204);
+    const checking = check(interrupted.id);
+    void checking.catch(() => {});
+    let disabling;
+    try {
+      await waitForGate(statusGate);
+      await db.query("BEGIN");
+      try {
+        await db.query("SELECT form_id FROM response_settings WHERE form_id = $1 FOR UPDATE", [form.id]);
+        disabling = owner.request.post(settingsPath, { headers, data: { action: "alert-disable" }, timeout: 6000 }).then(response => json(response));
+        void disabling.catch(() => {});
+        const waiting = AbortSignal.timeout(2500);
+        async function waitForBlockedStatement(queryPattern) {
+          for (;;) {
+            await db.query("SELECT pg_stat_clear_snapshot()");
+            const [{ blocked }] = (await db.query(`
+              SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database()
+                AND wait_event_type = 'Lock' AND query ILIKE $1) AS blocked
+            `, [queryPattern])).rows;
+            if (blocked) return;
+            await delay(25, undefined, { signal: waiting });
+          }
+        }
+        await waitForBlockedStatement("insert into %response_settings%");
+        assert.equal((await fetch(statusGate, { method: "DELETE" })).status, 204);
+        await waitForBlockedStatement("select %response_settings%for update%");
+        assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1,
+          "A retry cannot start its POST while final authorization waits for opt-out");
+      } finally {
+        await db.query("ROLLBACK");
+      }
+      await disabling;
+    } finally {
+      assert.equal((await fetch(statusGate, { method: "DELETE" })).status, 204);
+      await checking;
+    }
+    assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1,
+      "Opt-out committed before final authorization prevents a new POST");
+    assert.equal((await events(ownerEmail, "New Neander Form Builder response")).filter(row => row.key === interruptedKey).length, 0);
+    console.log("FOLD_ALERT_CONCURRENCY_PASSED: unrelated workspace read, one logical send, and opt-out at final POST authorization");
+
     if (restartFile) {
       await json(await perform({ action: "alert-start" }));
       await setMode("drop");
@@ -343,6 +484,13 @@ async function main() {
       const [job] = (await db.query("SELECT state,payload FROM mail_jobs WHERE key=$1", [droppedKey])).rows;
       assert.equal(job.state, "unconfirmed");
       assert.ok(job.payload && !job.payload.includes(dropped.id));
+      await waitForClaimRelease(db, dropped.id);
+      // Simulate a stopped worker after the original POST but before it
+      // released its claim. Resume checks recovery after the claim expires.
+      await db.query(`
+        UPDATE response_deliveries SET alert_claim_token = $1, alert_claim_expires_at = now() + interval '1 hour'
+        WHERE response_id = $2 AND kind = 'alert'
+      `, [randomUUID(), dropped.id]);
       await setCancellation(alertKey(compatibility[1].id), "available");
       writeFileSync(restartFile, JSON.stringify({ settingsPath, key: droppedKey, responseId: dropped.id,
         cancelResponseId: compatibility[1].id,
@@ -350,7 +498,7 @@ async function main() {
       handoff = true;
     }
     console.log("FOLD_MANAGED_DELIVERY_PASSED: signed receipts, owner scope, verification, protected link, rejection, expiry, malformed and uncertain outcomes, keyboard and opt-out");
-    console.log("FOLD_ALERT_CANCELLATION_PASSED: queued cancellation, rolling binding failures, late acceptance, tenant and legacy fences, and no replay after re-enabling");
+    console.log("FOLD_ALERT_CANCELLATION_PASSED: ready queued alerts bypass active leases, expired claims reconcile, and compatibility and opt-out fences hold");
     console.log("FOLD_ALERT_ACTIONS_PASSED: ten viewport/state checks, 44px hit targets, Tab and Enter, touch and axe");
   } finally {
     await setMode("ok");

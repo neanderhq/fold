@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, isNotNull, isNull, lt } from "drizzle-orm";
 import type { FoldTransaction } from "./db";
-import { cancelMailRequest, mailConfigured, mailRequest, type MailMessage, type MailReceipt } from "./managed-email";
+import { cancelMailRequest, mailConfigured, mailRequest, type MailMessage, type MailReceipt, type StartMailSubmit } from "./managed-email";
 import { mailJobs } from "./schema";
 
 export type MailJobState = "pending" | "unconfirmed" | "conflict" | MailReceipt["status"];
@@ -67,19 +67,16 @@ function receiptUpdate(job: MailJob, receipt: MailReceipt, allowRetry: boolean) 
     payload: allowRetry && job.responseId && ["queued", "uncertain", "rejected"].includes(receipt.status) ? job.payload : null };
 }
 
-export async function cancelAlertMail(tx: FoldTransaction, key: string, responseId: string) {
-  const job = await storedMail(tx, key);
-  if (!job || job.responseId !== responseId) return null;
-  if (!["queued", "uncertain", "unconfirmed"].includes(job.state)) return job;
+export async function observeAlertCancellation(job: MailJob) {
+  if (!["queued", "uncertain", "unconfirmed"].includes(job.state)) return;
+  const { key } = job;
   const cancellation = await cancelMailRequest(key);
   // Old bindings, a missing receipt, and failed transport all leave the
   // outcome open. A receipt lookup can still report the provider's latest state.
   const reply = cancellation.status === "missing" || cancellation.status === "unavailable"
     ? await mailRequest(key) : cancellation;
-  if (reply.status === "missing" || reply.status === "unavailable" || reply.status === "conflict") return job;
-  const update = receiptUpdate(job, reply, false);
-  await tx.update(mailJobs).set(update).where(eq(mailJobs.key, key));
-  return { ...job, ...update };
+  if (reply.status === "missing" || reply.status === "unavailable" || reply.status === "conflict") return;
+  return receiptUpdate(job, reply, false);
 }
 
 export async function advanceMail(tx: FoldTransaction, key: string, allowSubmit = true, firstAttempt = false) {
@@ -91,17 +88,17 @@ export async function advanceMail(tx: FoldTransaction, key: string, allowSubmit 
   return { ...job, ...update };
 }
 
-export async function observeMail(job: MailJob, allowSubmit: boolean, firstAttempt: boolean):
+export async function observeMail(job: MailJob, allowSubmit: boolean, firstAttempt: boolean, startSubmit?: StartMailSubmit):
   Promise<Partial<Pick<MailJob, "state" | "receipt" | "payload">> | undefined> {
   if (!mailConfigured() || ["accepted", "rejected", "expired", "cancelled", "conflict"].includes(job.state)) return;
   const { key } = job;
   const first = job.state === "pending" || (firstAttempt && job.state === "unconfirmed");
   const canPost = allowSubmit && Boolean(job.payload) && job.expiresAt.getTime() > Date.now();
   let reply = first && canPost
-    ? await mailRequest(key, open(key, job.payload!))
+    ? await mailRequest(key, open(key, job.payload!), startSubmit)
     : await mailRequest(key);
   if (!first && reply.status === "missing" && canPost && job.state === "unconfirmed") {
-    reply = await mailRequest(key, open(key, job.payload!));
+    reply = await mailRequest(key, open(key, job.payload!), startSubmit);
   }
   if ((reply.status === "missing" && job.expiresAt.getTime() <= Date.now()) &&
       (job.state === "pending" || job.state === "unconfirmed")) reply = { status: "expired" };
