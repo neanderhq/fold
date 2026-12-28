@@ -313,6 +313,12 @@ async function main() {
     await setMode("queued");
     const platformQueued = await submitAndFind("Already queued before opt-out");
     await waitFor(platformQueued.id, "queued");
+    // Represent a status-check worker that stopped before releasing its lease.
+    // Disable must cancel the provider's queued alert before this lease expires.
+    await db.query(`
+      UPDATE response_deliveries SET alert_claim_token = $1, alert_claim_expires_at = now() + interval '1 minute'
+      WHERE response_id = $2 AND kind = 'alert'
+    `, [randomUUID(), platformQueued.id]);
     const compatibility = [];
     for (const mode of ["absent", "denied", "malformed"]) {
       const row = await submitAndFind("Cancellation route " + mode);
@@ -344,6 +350,9 @@ async function main() {
     await status.getByText("Alerts off").waitFor();
     await waitFor(unretired.id, "cancelled");
     await waitFor(platformQueued.id, "cancelled");
+    const queuedAttempts = (await ledger()).filter(row => row.key === alertKey(platformQueued.id));
+    assert.equal(queuedAttempts.filter(row => row.method === "POST").length, 1);
+    assert.ok(queuedAttempts.some(row => row.method === "DELETE"), "Opt-out directly reconciles the orphaned queued alert");
     await waitFor(claimed.id, "uncertain");
     await page.reload();
     const activityFor = id => page.getByRole("listitem").filter({
@@ -394,17 +403,42 @@ async function main() {
     assert.equal((await fetch(statusGate, { method: "PUT", body: JSON.stringify({ key: interruptedKey }) })).status, 204);
     const checking = check(interrupted.id);
     void checking.catch(() => {});
+    let disabling;
     try {
       await waitForGate(statusGate);
-      await json(await owner.request.post(settingsPath, { headers, data: { action: "alert-disable" }, timeout: 2500 }));
+      await db.query("BEGIN");
+      try {
+        await db.query("SELECT form_id FROM response_settings WHERE form_id = $1 FOR UPDATE", [form.id]);
+        disabling = owner.request.post(settingsPath, { headers, data: { action: "alert-disable" }, timeout: 6000 }).then(response => json(response));
+        void disabling.catch(() => {});
+        const waiting = AbortSignal.timeout(2500);
+        async function waitForBlockedStatement(queryPattern) {
+          for (;;) {
+            const [{ blocked }] = (await db.query(`
+              SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database()
+                AND wait_event_type = 'Lock' AND query ILIKE $1) AS blocked
+            `, [queryPattern])).rows;
+            if (blocked) return;
+            await delay(25, undefined, { signal: waiting });
+          }
+        }
+        await waitForBlockedStatement("insert into %response_settings%");
+        assert.equal((await fetch(statusGate, { method: "DELETE" })).status, 204);
+        await waitForBlockedStatement("select %response_settings%for update%");
+        assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1,
+          "A retry cannot start its POST while final authorization waits for opt-out");
+      } finally {
+        await db.query("ROLLBACK");
+      }
+      await disabling;
     } finally {
       assert.equal((await fetch(statusGate, { method: "DELETE" })).status, 204);
       await checking;
     }
     assert.equal((await ledger()).filter(row => row.method === "POST" && row.key === interruptedKey).length, 1,
-      "Opt-out during a missing-receipt lookup prevents a new POST");
+      "Opt-out committed before final authorization prevents a new POST");
     assert.equal((await events(ownerEmail, "New Neander Form Builder response")).filter(row => row.key === interruptedKey).length, 0);
-    console.log("FOLD_ALERT_CONCURRENCY_PASSED: unrelated workspace read, one logical send, and opt-out during receipt lookup");
+    console.log("FOLD_ALERT_CONCURRENCY_PASSED: unrelated workspace read, one logical send, and opt-out at final POST authorization");
 
     if (restartFile) {
       await json(await perform({ action: "alert-start" }));

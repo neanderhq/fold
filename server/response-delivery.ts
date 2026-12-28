@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import { parseAnswers, type FormSchema } from "../lib/form-schema";
 import type { DeliveryKind, DeliveryStatus } from "../lib/response-delivery";
@@ -8,7 +9,7 @@ import { mappingIssue, syncResponse, type SheetsAccess } from "./google-sheets";
 import { HttpError } from "./http";
 import { alertsEnabled, responseAlertMessage } from "./response-alerts";
 import { observeAlertCancellation, observeMail, queueMail, retryRejectedMail, storedMail, type MailJobState } from "./mail-jobs";
-import { mailConfigured } from "./managed-email";
+import { mailConfigured, type StartMailSubmit } from "./managed-email";
 import { consumeRateLimit } from "./recovery-rate-limit";
 
 const mailWindow = 60 * 60_000;
@@ -77,8 +78,17 @@ export function cancelDeliveries(db: FoldTransaction, formId: string, kind: Deli
 }
 
 export function requestAlertCancellations(db: FoldTransaction, formId: string) {
+  // A worker observing a known provider receipt cannot POST again. Fence
+  // that worker immediately so cancellation can proceed even if it stopped.
+  const observingReceipt = sql`not ${responseDeliveries.cancelRequested} and exists (
+    select 1 from ${mailJobs} where ${mailJobs.key} = ${responseDeliveries.mailKey}
+    and ${mailJobs.state} in ('queued', 'uncertain')
+  )`;
   return db.update(responseDeliveries)
-    .set({ cancelRequested: true, updatedAt: new Date() })
+    .set({ cancelRequested: true, updatedAt: new Date(),
+      alertClaimToken: sql`case when ${observingReceipt} then null else ${responseDeliveries.alertClaimToken} end`,
+      alertClaimExpiresAt: sql`case when ${observingReceipt} then null else ${responseDeliveries.alertClaimExpiresAt} end`,
+    })
     .where(and(eq(responseDeliveries.formId, formId), eq(responseDeliveries.kind, "alert"),
       isNotNull(responseDeliveries.mailKey), inArray(responseDeliveries.status, ["queued", "uncertain"])))
     .returning({ responseId: responseDeliveries.responseId });
@@ -122,9 +132,25 @@ function alertRecord(formId: string, responseId: string) {
 }
 
 export async function cancelRequestedAlerts(formId: string, rows: { responseId: string }[]) {
+  if (!mailConfigured()) return;
+  const db = getDb();
   for (let index = 0; index < rows.length; index += 5) {
     await Promise.all(rows.slice(index, index + 5).map(async ({ responseId }) => {
-      try { await dispatchAlert(formId, responseId, null, true); }
+      try {
+        const record = and(alertRecord(formId, responseId), eq(responseDeliveries.cancelRequested, true),
+          inArray(responseDeliveries.status, ["queued", "uncertain"]));
+        // A still-unconfirmed request might be in flight. Wait for its lease
+        // without holding a connection, then reconcile even if it never finishes.
+        for (;;) {
+          const [row] = await db.select({ expiresAt: responseDeliveries.alertClaimExpiresAt })
+            .from(responseDeliveries).where(record);
+          if (!row) return;
+          const remaining = (row.expiresAt?.getTime() ?? 0) - Date.now();
+          if (remaining <= 0) break;
+          await delay(Math.min(remaining, 1000));
+        }
+        await dispatchAlert(formId, responseId, null, true);
+      }
       catch { console.error("A Fold alert cancellation remains unresolved."); }
     }));
   }
@@ -214,25 +240,25 @@ async function dispatchAlert(formId: string, responseId: string, retryKey: strin
 
   const { job } = claim;
   const activeClaim = and(record, eq(responseDeliveries.mailKey, job.key), eq(responseDeliveries.alertClaimToken, token));
-  async function authorizeSubmit() {
+  const startSubmit: StartMailSubmit = start => {
     // A receipt lookup or credential lookup may have overlapped an opt-out.
     // Recheck at the POST boundary before handing the alert to managed mail.
     return db.transaction(async tx => {
       const email = await alertRecipient(tx, formId);
       if (!email || job.recipient.toLowerCase() !== email.toLowerCase() ||
-          job.expiresAt.getTime() <= Date.now()) return false;
+          job.expiresAt.getTime() <= Date.now()) return;
       const [current] = await tx.select({ key: responseDeliveries.mailKey }).from(responseDeliveries)
         .where(and(activeClaim, eq(responseDeliveries.cancelRequested, false),
           gt(responseDeliveries.alertClaimExpiresAt, new Date())));
-      return Boolean(current);
+      if (current) return start();
     });
-  }
+  };
 
   let update: Awaited<ReturnType<typeof observeMail>> = undefined;
   let result: { status: DeliveryStatus; cancelRequested: boolean } | undefined;
   try {
     update = claim.cancelling ? await observeAlertCancellation(job)
-      : await observeMail(job, claim.canSubmit, claim.firstAttempt, authorizeSubmit);
+      : await observeMail(job, claim.canSubmit, claim.firstAttempt, startSubmit);
   } finally {
     result = await db.transaction(async tx => {
       const [current] = await tx.select({ cancelRequested: responseDeliveries.cancelRequested }).from(responseDeliveries)

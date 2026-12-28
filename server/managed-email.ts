@@ -53,8 +53,11 @@ export function parseMailReceipt(value: unknown): MailReceipt | null {
   }
 }
 
-export function mailRequest(key: string, body?: string, authorizeSubmit?: () => Promise<boolean>): Promise<MailReply> {
-  return requestReceipt(body === undefined ? "GET" : "POST", key, body, authorizeSubmit);
+type StartedMailRequest = { response: Promise<Response | null> };
+export type StartMailSubmit = (start: () => StartedMailRequest) => Promise<StartedMailRequest | undefined>;
+
+export function mailRequest(key: string, body?: string, startSubmit?: StartMailSubmit): Promise<MailReply> {
+  return requestReceipt(body === undefined ? "GET" : "POST", key, body, startSubmit);
 }
 
 export function cancelMailRequest(key: string): Promise<MailReply> {
@@ -62,7 +65,7 @@ export function cancelMailRequest(key: string): Promise<MailReply> {
 }
 
 async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, body?: string,
-  authorizeSubmit?: () => Promise<boolean>): Promise<MailReply> {
+  startSubmit?: StartMailSubmit): Promise<MailReply> {
   const endpoint = emailEndpoint(), region = process.env.AWS_REGION;
   if (!endpoint || !region) return { status: "unavailable" };
   endpoint.pathname = endpoint.pathname.replace(/\/$/, "") + "/v1/send" + (method === "POST" ? "" : "/" + encodeURIComponent(key));
@@ -76,9 +79,13 @@ async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, bo
         ...(method === "POST" ? { "content-type": "application/json", "idempotency-key": key } : {}),
       },
     }));
-    if (method === "POST" && authorizeSubmit && !await authorizeSubmit()) return { status: "unavailable" };
-    const response = await fetch(endpoint, { method, body, headers: request.headers,
-      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) });
+    // Wrap the promise so the caller can release its lock after starting fetch
+    // without waiting for the response. Handle transport failure immediately.
+    const start = () => ({ response: fetch(endpoint, { method, body, headers: request.headers,
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5_000) }).catch(() => null) });
+    const started = method === "POST" && startSubmit ? await startSubmit(start) : start();
+    const response = await started?.response;
+    if (!response) return { status: "unavailable" };
     if (method !== "POST" && response.status === 404) return { status: "missing" };
     if (method === "POST" && response.status === 409) return { status: "conflict" };
     if (method === "DELETE") {
