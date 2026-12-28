@@ -364,6 +364,13 @@ async function main() {
     const queuedAttempts = (await ledger()).filter(row => row.key === alertKey(platformQueued.id));
     assert.equal(queuedAttempts.filter(row => row.method === "POST").length, 1);
     assert.ok(queuedAttempts.some(row => row.method === "DELETE"), "Opt-out directly reconciles the orphaned queued alert");
+    const readyKeys = [platformQueued, claimed, ...compatibility].map(row => alertKey(row.id));
+    const cancellationSent = async () => {
+      const attempts = await ledger();
+      return readyKeys.every(key => attempts.some(row => row.key === key && row.method === "DELETE"));
+    };
+    for (let i = 0; i < 30 && !await cancellationSent(); i++) await delay(100);
+    assert.ok(await cancellationSent(), "All ready cancellations reach the provider before the unconfirmed lease expires");
     const { rows: [waiting] } = await db.query(`
       SELECT cancel_requested, alert_claim_expires_at > now() AS active FROM response_deliveries
       WHERE response_id = $1 AND kind = 'alert'
