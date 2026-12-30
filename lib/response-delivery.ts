@@ -21,9 +21,7 @@ export type DeliveryRow = {
 export type AlertView = {
   configured: boolean;
   address: string;
-  available: boolean;
   enabled: boolean;
-  awaitingCode: boolean;
 };
 
 export type SheetsField = { id: string; label: string; type: string };

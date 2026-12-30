@@ -10,6 +10,10 @@ export * from "./auth-schema";
 export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   ownerId: text("owner_id").notNull().unique().references(() => user.id, { onDelete: "cascade" }),
+  // Left empty until the owner names the company: the app then shows its own wording.
+  name: text("name"),
+  logo: text("logo"),
+  timeZone: text("time_zone"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -17,6 +21,8 @@ export const forms = pgTable("forms", {
   id: uuid("id").defaultRandom().primaryKey(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   draft: jsonb("draft").$type<FormSchema>().notNull(),
+  // What the owner typed while a question is still incomplete. "draft" keeps the last complete version.
+  unfinished: jsonb("unfinished").$type<FormSchema>(),
   published: jsonb("published").$type<FormSchema>(),
   isPublished: boolean("is_published").default(false).notNull(),
   archived: boolean("archived").default(false).notNull(),

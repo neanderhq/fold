@@ -64,6 +64,9 @@ export function cancelMailRequest(key: string): Promise<MailReply> {
   return requestReceipt("DELETE", key);
 }
 
+/** Asks for a receipt that cannot exist. Anything but a clear "no" means the email service is not answering. */
+export const mailAnswers = async () => (await mailRequest("fold-mail-check")).status !== "unavailable";
+
 async function requestReceipt(method: "GET" | "POST" | "DELETE", key: string, body?: string,
   startSubmit?: StartMailSubmit): Promise<MailReply> {
   const endpoint = emailEndpoint(), region = process.env.AWS_REGION;

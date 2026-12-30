@@ -3,6 +3,7 @@ import { authenticate, getSession, signOut } from "@/server/auth";
 import { HttpError, endpoint, json, readJson, requireOrigin } from "@/server/http";
 import { confirmRecovery, recoveryConfiguration, requestRecovery, RESET_CONFIRMATION } from "@/server/password-recovery";
 import { recoveryRateStorage } from "@/server/recovery-rate-limit";
+import { mailAnswers } from "@/server/managed-email";
 import { isRecord } from "@/lib/form-schema";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -40,6 +41,8 @@ export function POST(request: Request) {
     if (action === "request-password-reset") {
       const rate = await recoveryRateStorage.consume(`recovery-email:${email}`, { window: 15 * 60, max: 3 });
       if (!rate.allowed) throw new HttpError(429, "Too many requests. Try again later.");
+      // Asked before looking up the address, so the answer is the same whether an account exists or not.
+      if (!await mailAnswers()) throw new HttpError(503, "Email can’t be sent right now. Please try again in a few minutes.");
       // Finish the managed mail submission while the Cloud Run request is active.
       let failed = false;
       try { await requestRecovery(email); }

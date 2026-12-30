@@ -1,7 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
 type Credentials = { email: string; password: string };
 
 async function post(action: string, input: object = {}) {
@@ -20,18 +18,3 @@ export const authClient = {
   requestPasswordReset: (input: { email: string }) => post("request-password-reset", input),
   resetPassword: (input: { token: string; newPassword: string }) => post("reset-password", input),
 };
-
-export function useOwnerSession() {
-  const [state, setState] = useState({ data: false, isPending: true, error: false });
-  useEffect(() => {
-    const abort = new AbortController();
-    fetch("/api/auth/get-session", { cache: "no-store", signal: abort.signal }).then(async response => {
-      if (!response.ok) throw new Error("Session unavailable.");
-      setState({ data: Boolean(await response.json()), isPending: false, error: false });
-    }).catch(() => {
-      if (!abort.signal.aborted) setState({ data: false, isPending: false, error: true });
-    });
-    return () => abort.abort();
-  }, []);
-  return state;
-}

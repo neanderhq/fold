@@ -17,7 +17,7 @@ export async function consumeRateLimit(key: string, rule: { window: number; max:
       RETURNING value::integer AS count,
         GREATEST(1, CEIL(EXTRACT(EPOCH FROM expires_at - timezone('UTC', CURRENT_TIMESTAMP))))::integer AS retry_after
   `);
-  return { allowed: rows[0].count <= rule.max, retryAfter: rows[0].count <= rule.max ? null : rows[0].retry_after };
+  return { count: rows[0].count, allowed: rows[0].count <= rule.max, retryAfter: rows[0].count <= rule.max ? null : rows[0].retry_after };
 }
 
 export const recoveryRateStorage = { consume: consumeRateLimit };

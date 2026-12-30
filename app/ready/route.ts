@@ -15,8 +15,8 @@ async function checkStartup() {
     await database.connect();
     // Verify the application's migrated schema without reading records.
     await database.query(`
-      SELECT forms.id, response_deliveries.mail_key
-      FROM forms, response_deliveries, mail_jobs
+      SELECT forms.unfinished, workspaces.time_zone, response_deliveries.mail_key
+      FROM forms, workspaces, response_deliveries, mail_jobs
       LIMIT 0
     `);
   } finally {

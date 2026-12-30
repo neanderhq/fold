@@ -28,7 +28,7 @@ export async function exportResponses(
         from ${responses} where ${scope}${order} limit ${batch ? limit : maxRows + 1}
       ) as payload
     `);
-    if (totals.count > maxRows) throw new HttpError(400, "Narrow the date range to export at most 10,000 responses.");
+    if (totals.count > maxRows) throw new HttpError(400, "Narrow the date range to export at most 10,000 responses.", "EXPORT_SIZE");
     const payloadBytes = Number(totals.bytes);
     if (payloadBytes * 2 > maxBytes) throw new HttpError(400, sizeError, "EXPORT_SIZE");
 
