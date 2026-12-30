@@ -88,7 +88,7 @@ let browser;
     await saved(page); assert.equal((await read()).draft.blocks[0].id, duplicate.id);
     passed('Picker, question duplication, keyboard-accessible move controls and real dragging preserve IDs');
 
-    await page.getByRole('link', { name: 'Settings', exact: true }).first().click();
+    await page.getByRole('navigation', { name: 'Form', exact: true }).getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click();
     await page.getByRole('textbox', { name: 'Thank-you message', exact: true }).fill('Thanks for your fictional response!');
     await saved(page);
     await page.getByRole('button', { name: 'Publish', exact: true }).click();

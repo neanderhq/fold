@@ -72,7 +72,7 @@ let browser;
     await capture(page, 'inline-editor');
     passed('Direct question labels, individual choices and add/remove choices autosave and retain their IDs');
 
-    await page.getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click();
+    await page.getByRole('navigation', { name: 'Form', exact: true }).getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click();
     for (const [preset, name] of [['paper', 'Paper'], ['classic', 'Classic'], ['meadow', 'Meadow']]) {
       const previous = form.published?.appearance;
       await page.getByRole('radio', { name: new RegExp('^' + name) }).check({ force: true }); await saved(page);
@@ -175,7 +175,7 @@ let browser;
 
     await page.setViewportSize({ width: 375, height: 900 }); await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).click(); await capture(page, 'starter-picker-mobile');
     await page.getByRole('button', { name: 'Close', exact: true }).click(); await page.goto(`/forms/${id}`); await page.getByLabel('Form title', { exact: true }).waitFor(); await capture(page, 'editor-mobile');
-    await page.getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click(); await capture(page, 'settings-mobile');
+    await page.getByRole('navigation', { name: 'Form', exact: true }).getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click(); await capture(page, 'settings-mobile');
     assert.deepEqual(errors, []);
     passed('Starter picker, editor, presets and public form fit a 375px phone without overflow');
     fs.writeFileSync(`${output}/report.json`, JSON.stringify({ status: 'passed', checks }, null, 2));
