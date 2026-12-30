@@ -338,6 +338,7 @@ body { overflow-wrap: break-word; }
   .fold-starter { padding: 14px; }
   .fold-response-tools [data-slot="tabs-list"] { height: 44px; }
   .fold-toast button { min-width: 44px; min-height: 44px; }
+  [data-slot="dropdown-menu-content"] > [role^="menuitem"] { min-height: 44px; }
   .fold-name-cell { max-width: 260px; }
   .fold-settings { flex-direction: column; gap: 16px; }
   .fold-settings > nav { width: 100%; }

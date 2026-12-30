@@ -177,7 +177,7 @@ function Sidebar({ rail = false, drawer = false, toggle, close, ...shell }: Shel
                 </button>
               </DropdownMenu.Trigger></Hint>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content data-side-menu="" data-motion="popup" side={rail ? "right" : "top"} align={rail ? "end" : "start"} sideOffset={rail ? 20 : 8} collisionPadding={8}>
+                <DropdownMenu.Content data-side-menu="" data-motion="popup" side={rail ? "right" : "top"} align={rail ? "end" : "start"} sideOffset={rail ? 20 : 8} collisionPadding={8} onCloseAutoFocus={backToRow}>
                   <DropdownMenu.Label data-account-email="" title={account.email}>{account.email}</DropdownMenu.Label>
                   <DropdownMenu.Separator />
                   {account.page && <DropdownMenu.Item asChild><Link href={account.page.href} data-ui="account-page" onClick={follow(account.page.href, go)}><CircleUserRound aria-hidden="true" /><span>{account.page.label}</span></Link></DropdownMenu.Item>}
@@ -194,6 +194,14 @@ function Sidebar({ rail = false, drawer = false, toggle, close, ...shell }: Shel
       </div>
     </aside>
   )
+}
+
+/** Back to the row without a scroll. It is always in view, but a browser would move a long panel to its end. */
+function backToRow(event: Event) {
+  const row = document.getElementById((event.currentTarget as HTMLElement).getAttribute("aria-labelledby") ?? "")
+  if (!row || document.activeElement !== document.body) return
+  event.preventDefault()
+  row.focus({ preventScroll: true })
 }
 
 export function AppShell(props: ShellProps) {

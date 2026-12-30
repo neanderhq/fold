@@ -1,9 +1,11 @@
-import { useRef, useState, type ReactNode } from "react"
-import { ImageUp } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Camera, ImageUp, LoaderCircle, Trash2 } from "lucide-react"
+import { Tooltip } from "radix-ui"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { SettingRow } from "./setting-row"
 
-// The company's logo or a person's photo, as one row of the settings: upload, replace, remove. It is saved at once.
+// The company's logo or a person's photo, as one row of the settings. The picture itself is the button: it opens the file chooser,
+// or a small menu to choose another or remove it. It is saved at once.
 // The picture is opened here and saved as a fresh, small copy, so nothing else that was in the file is kept.
 async function readPicture(file: File, photo: boolean, limit: number): Promise<Blob> {
   if (file.size > 20 * 1024 * 1024) throw new Error("Choose a picture of up to 20 MB.")
@@ -35,28 +37,44 @@ export function PictureSetting({ id, label, help, picture, empty, photo = false,
   onSave: (picture: Blob | null) => Promise<void>
 }) {
   const input = useRef<HTMLInputElement>(null), button = useRef<HTMLButtonElement>(null)
-  const [busy, setBusy] = useState(false), [problem, setProblem] = useState(""), [status, setStatus] = useState("")
+  const [busy, setBusy] = useState(false), [open, setOpen] = useState(false), [problem, setProblem] = useState(""), [status, setStatus] = useState("")
+  const saved = useRef(false), name = label.toLowerCase(), words = `${picture ? "Change" : "Add"} ${name}`
+  // The first picture turns the button into one with a menu, so the keyboard goes back once that one stands there.
+  useEffect(() => { if (!busy && saved.current) { saved.current = false; button.current?.focus() } }, [busy])
   async function save(file: File | null) {
     setBusy(true); setProblem(""); setStatus("")
     try {
       await onSave(file && await readPicture(file, photo, limit))
       setStatus(file ? `${label} saved.` : `${label} removed.`)
     } catch (error) { setProblem((error as Error).message) }
+    saved.current = true
     setBusy(false)
-    button.current?.focus()
   }
+  const choose = () => { if (!busy) input.current?.click() }
+  const pressed = (
+    <button ref={button} type="button" data-picture-button={photo ? "photo" : "logo"} aria-label={words} aria-describedby={`${id}-help`} aria-busy={busy} aria-disabled={busy} onClick={picture ? undefined : choose}>
+      <span data-picture={photo ? "photo" : "logo"}>{picture ? <img src={picture} alt="" /> : empty}</span>
+      <span data-picture-layer="" aria-hidden="true">{busy ? <LoaderCircle data-loader="spin" /> : <Camera />}</span>
+      <span data-picture-badge="" aria-hidden="true"><Camera /></span>
+    </button>
+  )
   return (
     <SettingRow id={id} label={label} help={help} error={problem} status={status}>
       <input ref={input} type="file" accept="image/*" hidden
         onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void save(file) }} />
       <div data-picture-setting="">
-        <span data-picture={photo ? "photo" : "logo"}>
-          {picture ? <img src={picture} alt={`${label} now`} /> : empty}
-        </span>
-        <Button ref={button} data-action="secondary" type="button" variant="outline" aria-disabled={busy} aria-describedby={`${id}-help`} onClick={() => { if (!busy) input.current?.click() }}>
-          <ImageUp aria-hidden="true" />{picture ? `Replace ${label.toLowerCase()}` : `Upload ${label.toLowerCase()}`}
-        </Button>
-        {picture && <Button type="button" variant="ghost" aria-disabled={busy} onClick={() => { if (!busy) void save(null) }}>Remove<span className="sr-only"> {label.toLowerCase()}</span></Button>}
+        <Tooltip.Provider delayDuration={150} disableHoverableContent><Tooltip.Root>
+          {picture ? (
+            <DropdownMenu open={open} onOpenChange={next => setOpen(next && !busy)}>
+              <Tooltip.Trigger asChild><DropdownMenuTrigger asChild>{pressed}</DropdownMenuTrigger></Tooltip.Trigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={choose}><ImageUp aria-hidden="true" />Choose another</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onSelect={() => void save(null)}><Trash2 aria-hidden="true" />Remove {name}</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : <Tooltip.Trigger asChild>{pressed}</Tooltip.Trigger>}
+          <Tooltip.Portal><Tooltip.Content data-side-hint="" side="top" sideOffset={8}>{words}</Tooltip.Content></Tooltip.Portal>
+        </Tooltip.Root></Tooltip.Provider>
       </div>
     </SettingRow>
   )

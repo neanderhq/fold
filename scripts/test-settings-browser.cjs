@@ -25,6 +25,9 @@ const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUl
     const form = await json(await owner.request.post('/api/forms', { headers, data: { starter: 'feedback' } }), 201);
     const page = await owner.newPage(), errors = []; page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
     const side = page.locator('#app-sidebar');
+    // The picture is the button. Without one it opens the file chooser at once, with one a small menu.
+    const choose = async (press, buffer) => { const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press()]); await chooser.setFiles(buffer ? { name: 'me.png', mimeType: 'image/png', buffer } : []); };
+    const pictureMenu = async (what, action) => { await page.getByRole('button', { name: `Change ${what}` }).click(); await page.getByRole('menuitem', { name: action }).click(); };
 
     await page.goto('/'); await side.getByRole('link', { name: 'Settings', exact: true }).click();
     await page.waitForURL('**/settings/profile'); await page.getByRole('heading', { name: 'Profile' }).waitFor();
@@ -35,10 +38,17 @@ const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUl
     assert.equal(await page.getByRole('textbox', { name: 'Name' }).inputValue(), 'Avery Lane');
     await page.getByRole('button', { name: 'Save name' }).click(); await side.getByText('Avery Lane').first().waitFor();
     await page.reload(); await side.getByText('Avery Lane').first().waitFor();
-    await page.locator('input[type="file"]').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: picture });
+    const add = page.getByRole('button', { name: 'Add picture' });
+    await choose(() => add.click()); assert.equal(await side.locator('img[src*="/api/me/picture"]').count(), 0);
+    await add.focus(); await choose(() => page.keyboard.press('Enter'), picture);
     const face = side.locator('img[src*="/api/me/picture"]'); await face.waitFor(); const photo = await face.getAttribute('src');
     assert.equal((await owner.request.get(photo)).headers()['content-type'], 'image/jpeg'); await json(await stranger.request.get(photo), 404); await json(await out.request.get(photo), 401);
-    await page.reload(); await face.waitFor(); await page.getByRole('button', { name: 'Replace picture' }).waitFor(); await page.getByRole('button', { name: 'Remove picture' }).click(); await face.waitFor({ state: 'detached' });
+    await page.getByText('Picture saved.', { exact: true }).waitFor({ state: 'attached' });
+    const change = page.getByRole('button', { name: 'Change picture' }); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Change picture');
+    await page.keyboard.press('Enter'); await choose(() => page.getByRole('menuitem', { name: 'Choose another' }).press('Enter'), picture);
+    await page.waitForFunction(before => { const now = document.querySelector('#app-sidebar img[src*="/api/me/picture"]')?.getAttribute('src'); return now && now !== before; }, photo);
+    await page.reload(); await face.waitFor(); await change.click(); await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' });
+    await pictureMenu('picture', 'Remove picture'); await face.waitFor({ state: 'detached' }); await add.waitFor();
     passed('A picture is saved, private to the owner and removed again');
     passed('A name is changed in place, asked about before leaving, and shown in the side panel');
 
@@ -54,7 +64,7 @@ const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUl
     assert.equal((await owner.request.get(address)).headers()['content-type'], 'image/png');
     await json(await stranger.request.get(address), 404); await json(await out.request.get(address), 401);
     await page.reload(); await logo.waitFor();
-    await page.getByRole('button', { name: 'Remove logo' }).click(); await logo.waitFor({ state: 'detached' });
+    await pictureMenu('logo', 'Remove logo'); await logo.waitFor({ state: 'detached' });
     passed('The company name and logo are saved, shown, private to the owner and removed again');
 
     await page.getByRole('button', { name: /^Time zone/ }).click(); await page.getByRole('combobox', { name: 'Search time zones' }).fill('tokyo'); await page.keyboard.press('Enter');
