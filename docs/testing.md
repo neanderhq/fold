@@ -80,6 +80,10 @@ explicit publication and desktop/tablet/mobile layouts. It creates and removes
 only its fictional owner. The existing all-field, ownership, iframe, historical
 response, filtering/export and mobile suites still run through production checks.
 
+`scripts/test-settings-browser.cjs` covers the workspace settings: every value
+is saved, used and private to its owner, and a new password signs out the other
+devices.
+
 `scripts/test-work-is-kept-browser.cjs` covers what must never lose text: an
 unfinished question, Back, a reload, a lost connection, two windows, an ended
 session, a deleted question, and a public form that changes while it is answered.

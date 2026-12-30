@@ -17,7 +17,7 @@ import { endpoint, HttpError, json, readJson, requireOrigin } from "./http";
 const formPageSize = 20;
 
 // The name the owner sees: what they typed last, also while a question is still incomplete.
-const draftTitle = sql<string>`coalesce(nullif(btrim(${forms.unfinished}->>'title'), ''), ${forms.draft}->>'title')`;
+export const draftTitle = sql<string>`coalesce(nullif(btrim(${forms.unfinished}->>'title'), ''), ${forms.draft}->>'title')`;
 const unpublishedChanges = sql<boolean>`(${forms.isPublished} and (${forms.unfinished} is not null or ${forms.published} is distinct from ${forms.draft}))`;
 
 export async function countForms(db: Pick<ReturnType<typeof getDb>, "select">, workspaceId: string) {

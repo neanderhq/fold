@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Archive, FileText, Files } from "lucide-react";
+import { Archive, FileText, Files, Settings } from "lucide-react";
 import { authClient } from "@/app/auth-client";
 import { api, messageOf, signedInEvent, signedOutEvent } from "@/lib/api-client";
 import { deviceZone } from "@/lib/dates";
@@ -85,9 +85,10 @@ export function WorkspaceShell({ view, children }: { view: WorkspaceView; childr
   const inForm = path.startsWith("/forms/");
   const archived = path === "/archived" || (inForm && openForm?.archived);
   const list = archived ? { label: "Archived forms", href: "/archived" } : { label: "Active forms", href: "/" };
-  const page = inForm ? path.split("/").slice(0, 3).join("/") : path;
+  const inSettings = path.startsWith("/settings");
+  const page = inSettings ? "/settings" : inForm ? path.split("/").slice(0, 3).join("/") : path;
   const name = workspace.name || "My workspace";
-  const crumbs = [{ label: "Workspace" }, ...(path === "/" || path === "/archived" || inForm ? [list] : []), ...(inForm ? [{ label: openForm?.title ?? "Form" }] : [])];
+  const crumbs = [{ label: "Workspace" }, ...(inSettings ? [{ label: "Settings" }] : []), ...(path === "/" || path === "/archived" || inForm ? [list] : []), ...(inForm ? [{ label: openForm?.title ?? "Form" }] : [])];
   return <Context.Provider value={value}>
     <AppShell
       brand={{ name: "Neander Form Builder", href: "/", mark: <FileText aria-hidden="true" /> }}
@@ -96,8 +97,9 @@ export function WorkspaceShell({ view, children }: { view: WorkspaceView; childr
         { href: "/", label: "Active forms", icon: Files, count: counts.active },
         { href: "/archived", label: "Archived forms", icon: Archive, count: counts.archived },
       ] }]}
-      account={{ id: user.id, name: user.name, role: "Owner", email: user.email, signingOut, signOut: () => void signOut() }}
-      current={inForm ? list.href : path}
+      manage={[{ href: "/settings/profile", label: "Settings", icon: Settings }]}
+      account={{ page: { href: "/settings/profile", label: "Your settings" }, id: user.id, name: user.name, role: "Owner", email: user.email, signingOut, signOut: () => void signOut() }}
+      current={inForm ? list.href : inSettings ? "/settings/profile" : path}
       crumbs={crumbs}
       headerEnd={inForm ? <FormTabs id={path.split("/")[2]} path={path} place="header" /> : undefined}
       link={ReadyLink}

@@ -12,7 +12,19 @@ In any block after the first, turn on **Start a new page here** to split the for
 
 Legacy `{title,question:{id,type:"short_text",label,required}}` JSON remains readable and submittable, including historical snapshots. New multi-block schemas use `{title,blocks:[{id,type,label,required,...}],description?,logoUrl?,confirmation?}`. A later block can include `startsPage: true`. Editing an old form in the builder may upgrade its draft to `blocks`; its live schema changes only upon republish. There is no bulk data rewrite.
 
-### Settings and safe logos
+### Workspace settings
+
+**Settings** in the side panel has one address per section. *You*: Profile
+(name), Password, Notifications and Appearance. *Workspace*: General (company
+name, logo and time zone). `PATCH /api/me` saves the name, `POST
+/api/me/password` checks the current password, ends every session and gives
+this device a new one. `PATCH /api/workspace` takes `name`, `logo` (a PNG as
+base64, up to 128 KB; the browser redraws every picture) and `timeZone`, each
+on its own. `GET /api/workspace/logo` answers only its owner, so no public page
+shows the logo. Notifications lists the active forms and uses the same switch
+as each form's settings. Without a time zone, dates follow each device.
+
+### Form settings and safe logos
 
 Logo customization uses a trusted, externally hosted **HTTPS image URL**, not uploads. Credential-bearing URLs, non-HTTPS schemes and custom ports are rejected; the URL is at most 2,048 characters. The browser loads the image as an image with `referrerPolicy="no-referrer"`; Fold never fetches it on the server, stores files or exposes private sessions to an image proxy. Image hosts can still see visitors' IP addresses and request metadata, and external images may become unavailable. Choose a host you trust and have permission to use; no availability or tracking protection is promised. No external service is needed when the logo setting is blank.
 
