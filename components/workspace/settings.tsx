@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell, CircleUserRound, KeyRound, LoaderCircle, Monitor, Moon, Search, Settings2, Sun, SunMoon } from "lucide-react";
 import { api, messageOf } from "@/lib/api-client";
+import { asBase64 } from "@/lib/as-base64";
 import { useApi } from "@/lib/use-api";
 import type { WorkspaceView } from "@/lib/form-types";
 import { ChoiceCards } from "@/components/house/choice-cards";
@@ -180,13 +181,6 @@ export function AppearanceSettings() {
   }
   return <SettingRows><SettingRow id="theme" control="wide" label="Theme" help="Only for this app on this device. The forms people fill in keep their own style."><ChoiceCards legend="Theme" options={themes} value={theme} onChange={choose} /></SettingRow></SettingRows>;
 }
-
-const asBase64 = (file: Blob) => new Promise<string>((done, fail) => {
-  const reader = new FileReader();
-  reader.onload = () => done(String(reader.result).split(",")[1]);
-  reader.onerror = () => fail(new Error("This file couldn’t be read. Try again."));
-  reader.readAsDataURL(file);
-});
 
 export function GeneralSettings() {
   const { workspace, setWorkspace } = useWorkspace();

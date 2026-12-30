@@ -1,3 +1,4 @@
+import type { PointerEvent } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, Copy, GripVertical, Plus, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +10,7 @@ import { Disclosure } from "@/components/house/motion";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChoiceSelect } from "./fields";
 import { typeIcons, typeLabels } from "./block-picker";
+import { gripRef } from "./use-card-drag";
 
 type Props = {
   block: FormBlock; controllers: FormBlock[]; index: number; count: number; expanded: boolean; disabled: boolean;
@@ -16,9 +18,9 @@ type Props = {
   issue?: string;
   /** The options and limits each question had in the types it was before. */
   remembered: Map<string, FormBlock>;
-  dropTarget: boolean; onSelect: () => void; onChange: (next: FormBlock) => void;
+  /** It is on its way with the cursor: only its place stays. */
+  dragged: boolean; onGrab: (event: PointerEvent<HTMLElement>) => void; onSelect: () => void; onChange: (next: FormBlock) => void;
   onMove: (direction: number) => void; onDuplicate: () => void; onDelete: () => void;
-  onDragStart: () => void; onDragEnd: () => void; onDragOver: () => boolean; onDrop: () => void;
 };
 
 export function QuestionCard(props: Props) {
@@ -52,13 +54,11 @@ export function QuestionCard(props: Props) {
       ...(type === "rating" ? { min: 1, max: before?.max ?? 5 } : type === "number" ? { min: before?.min, max: before?.max } : {}),
     });
   }
-  return <section className={`fold-question ${expanded ? "is-selected" : ""} ${props.dropTarget ? "is-drop-target" : ""}`} data-block-id={block.id} data-issue={issue ? "" : undefined}
-    onDragOver={event => { if (props.onDragOver()) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; } }}
-    onDrop={event => { event.preventDefault(); props.onDrop(); }}>
+  return <section className={`fold-question ${expanded ? "is-selected" : ""} ${props.dragged ? "is-dragged" : ""}`} data-block-id={block.id} data-issue={issue ? "" : undefined}>
     {block.startsPage && <div className="fold-page-break">New page</div>}
     <div className="fold-question-heading">
-      <button type="button" className="fold-drag-handle" draggable={!disabled} disabled={disabled} aria-label={`Drag question ${index + 1} to another place`} aria-describedby="fold-reorder-help"
-        onDragStart={event => { event.dataTransfer.setData("text/plain", block.id); event.dataTransfer.effectAllowed = "move"; props.onDragStart(); }} onDragEnd={props.onDragEnd}><GripVertical className="size-4" aria-hidden="true" /></button>
+      <button ref={gripRef} type="button" className="fold-drag-handle" disabled={disabled} aria-label={`Drag question ${index + 1} to another place`} aria-describedby="fold-reorder-help"
+        onPointerDown={props.onGrab}><GripVertical className="size-4" aria-hidden="true" /></button>
       <span className="fold-block-number">{index + 1}</span>
       <div className="fold-inline-label"><Label htmlFor={labelId} className="sr-only">{isContent(block) ? "Content" : "Question"}{expanded ? "" : ` ${index + 1}`}</Label><Textarea id={labelId} rows={1} className="fold-inline-question" value={block.label} placeholder={isContent(block) ? "Add some context…" : "Type your question…"} disabled={disabled} maxLength={2000} aria-invalid={Boolean(issue && !block.label.trim()) || undefined} aria-describedby={issue ? `issue-${block.id}` : undefined} onFocus={() => { if (!expanded) props.onSelect(); }} onChange={event => update({ label: event.target.value })} /></div>
       <button type="button" aria-label={`Settings for question ${index + 1}`} aria-expanded={expanded} aria-controls={`settings-${block.id}`} className="fold-question-row" onClick={props.onSelect}>

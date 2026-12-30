@@ -62,7 +62,9 @@ export function useFormDraft(id: string, ownerId: string, onSaved: (form: SavedF
   }, [id, key, adopt]);
   useEffect(() => { void load(); }, [load, attempt]);
 
-  function updateDraft(next: FormSchema) {
+  /** A function gets the draft as it is by then, for a change that took a while. */
+  function updateDraft(change: FormSchema | ((now: FormSchema) => FormSchema)) {
+    const next = typeof change === "function" ? change(latest.current!) : change;
     latest.current = next;
     setDraft(next);
     // What the server refused may be fixed by this change, so it is tried again.

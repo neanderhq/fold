@@ -33,6 +33,14 @@ export const forms = pgTable("forms", {
   check("published_schema_required", sql`not ${table.isPublished} or ${table.published} is not null`),
 ]);
 
+// The logos chosen as files. A form's draft and published version each name theirs by its hash, so a new one stays private until it is published.
+export const formLogos = pgTable("form_logos", {
+  formId: uuid("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),
+  hash: text("hash").notNull(),
+  picture: text("picture").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [primaryKey({ columns: [table.formId, table.hash] })]);
+
 export const responses = pgTable("responses", {
   id: uuid("id").defaultRandom().primaryKey(),
   formId: uuid("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),

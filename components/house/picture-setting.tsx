@@ -53,7 +53,7 @@ export function PictureSetting({ id, label, help, picture, empty, photo = false,
   const choose = () => { if (!busy) input.current?.click() }
   const pressed = (
     <button ref={button} type="button" data-picture-button={photo ? "photo" : "logo"} aria-label={words} aria-describedby={`${id}-help`} aria-busy={busy} aria-disabled={busy} onClick={picture ? undefined : choose}>
-      <span data-picture={photo ? "photo" : "logo"}>{picture ? <img src={picture} alt="" /> : empty}</span>
+      <span data-picture={photo ? "photo" : "logo"}>{picture ? <img src={picture} alt="" referrerPolicy="no-referrer" /> : empty}</span>
       <span data-picture-layer="" aria-hidden="true">{busy ? <LoaderCircle data-loader="spin" /> : <Camera />}</span>
       <span data-picture-badge="" aria-hidden="true"><Camera /></span>
     </button>

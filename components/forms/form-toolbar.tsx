@@ -11,7 +11,7 @@ import { hasChanges, useForm } from "./form-context";
 import { ErrorNotice, StatusPill } from "./shared";
 import { ShareDialog } from "./share-dialog";
 
-/** State on the left, sharing and publishing on the right. The same on Edit and Settings. */
+/** State on the left, sharing and publishing on the right. The same for questions and settings. */
 export function FormToolbar({ showIssue, children }: { showIssue: (issue: DraftIssue) => void; children?: ReactNode }) {
   const { form, draft, issues, dirty, saving, problem, save, busy, run, error } = useForm();
   const [origin, setOrigin] = useState("");

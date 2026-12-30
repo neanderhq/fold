@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { InputError, isRecord, parseSchema, parseUnfinished, validId, type FormSchema } from "@/lib/form-schema";
 import { starterDraft } from "@/lib/form-starters";
+import { copyLogos, saveLogo, withCopiedLogo } from "./form-logos";
 import { deliverySettingsApi } from "./delivery-settings";
 import { managedSheetsAccess } from "./google-sheets";
 import { responseSummaries } from "./response-summary";
@@ -151,6 +153,7 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
       throw new HttpError(404, "Not found.");
     }
     if (request.method === "DELETE") return deleteRecords(request, path, formId, owned);
+    if (action === "logo" && path.length === 2 && request.method === "POST") return saveLogo(request, owned);
     const saving = path.length === 1 && request.method === "PATCH";
     const operation = path.length === 2 && request.method === "POST" && ["publish", "unpublish", "duplicate", "archive", "restore", "rename"].includes(action);
     if (!saving && !operation) throw new HttpError(405, "Method not allowed.");
@@ -172,8 +175,10 @@ export function formsApi(request: Request, path: string[], sheetsAccess = manage
         }
       }
       if (action === "duplicate") {
-        const [copy] = await transaction.insert(forms).values({ workspaceId: workspace.id, draft: { ...form.draft, title: `${form.draft.title.slice(0, 190)} (copy)` },
-          unfinished: form.unfinished && { ...form.unfinished, title: `${(form.unfinished.title.trim() || form.draft.title).slice(0, 190)} (copy)` } }).returning();
+        const id = randomUUID(), draft = withCopiedLogo(form.draft, form.id, id), unfinished = form.unfinished && withCopiedLogo(form.unfinished, form.id, id);
+        const [copy] = await transaction.insert(forms).values({ id, workspaceId: workspace.id, draft: { ...draft, title: `${form.draft.title.slice(0, 190)} (copy)` },
+          unfinished: unfinished && { ...unfinished, title: `${(unfinished.title.trim() || form.draft.title).slice(0, 190)} (copy)` } }).returning();
+        await copyLogos(transaction, form, id);
         return json(copy, 201);
       }
       if (action === "publish" && form.archived) throw new HttpError(409, "Restore this form before publishing.");

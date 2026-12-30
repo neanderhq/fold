@@ -24,14 +24,33 @@ on its own. `GET /api/workspace/logo` answers only its owner, so no public page
 shows the logo. Notifications lists the active forms and uses the same switch
 as each form's settings. Without a time zone, dates follow each device.
 
-### Form settings and safe logos
+### Form settings and logos
 
-Logo customization uses a trusted, externally hosted **HTTPS image URL**, not uploads. Credential-bearing URLs, non-HTTPS schemes and custom ports are rejected; the URL is at most 2,048 characters. The browser loads the image as an image with `referrerPolicy="no-referrer"`; Fold never fetches it on the server, stores files or exposes private sessions to an image proxy. Image hosts can still see visitors' IP addresses and request metadata, and external images may become unavailable. Choose a host you trust and have permission to use; no availability or tracking protection is promised. No external service is needed when the logo setting is blank.
+The editor has two halves on the left, **Questions** and **Settings**, each with
+its own address, and one live preview on the right that stays as it is between
+them. Style, logo, name and texts show in the preview at once, also while a
+question is unfinished. **Form** and **Thank-you page** choose what the preview
+shows; writing the thank-you message turns to its page. Desktop and Phone change
+the width. Edit and Responses are tabs. The bar with the save state, Share and
+Publish stays in view, also on a phone, where Questions, Settings and Preview
+take turns.
 
-The editor shows the questions on the left and a live preview on the right. Edit,
-Responses and Settings are tabs with their own addresses. The bar with the save
-state, Share and Publish stays in view, also on a phone, where Questions and
-Preview take turns. Desktop and Phone change the width of the preview.
+Questions are put in order by their handle, with a mouse or by holding it for a
+moment with a finger. The whole question follows, a line shows where it lands,
+Escape puts it back and Undo is offered. Move up and Move down do the same from
+the keyboard. A question that loses the answer it depends on says so.
+
+A logo is chosen as a file. The browser redraws it as a PNG of up to 128 KB and
+`POST /api/forms/:id/logo` keeps it in `form_logos` under its hash. The draft names
+that address, so visitors get the picture only once it is published; until then,
+and for every other logo of the form, only the owner does. A copied form gets a
+copy. Pictures nobody uses are removed a day later, at the next upload.
+
+Logos set earlier as an **HTTPS address** keep working and can be replaced or
+removed; the API still accepts them. Credential-bearing URLs, other schemes and
+custom ports are rejected; the URL is at most 2,048 characters. The browser loads
+them with `referrerPolicy="no-referrer"` and the server never fetches them. Their
+host can still see visitors' IP addresses, and the picture may become unavailable.
 
 Drafts save after an 800 ms pause, one request at a time, and when the page is
 left. Typing goes on during a save; an earlier receipt cannot overwrite newer
@@ -63,6 +82,7 @@ The owner API exposes the following form and response operations:
 
 | Route | Contract |
 | --- | --- |
+| `POST /api/forms/:id/logo` | `{logo}`, a PNG as base64; answers `{logoUrl}` for the draft |
 | `POST /api/forms/:id/rename` | `{title}`; updates draft title only |
 | `POST /api/forms/:id/duplicate` | `{}`; returns a new unpublished draft, no responses |
 | `POST /api/forms/:id/archive` | `{}`; marks archived and unpublishes atomically |

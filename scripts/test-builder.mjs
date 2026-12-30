@@ -138,6 +138,26 @@ try {
   assert.match(JSON.stringify(cellRejection.data), /export is too large/);
   const { rows: family } = await db.query("SELECT id FROM responses WHERE form_id=$1 AND schema_snapshot->>'title'='Column family 0 only'", [cellsForm.id]);
   assert.match((await request(`/api/forms/${cellsForm.id}/export?ids=${family.map(row => row.id).join(",")}`, { cookie: first })).data, /Column family 0 only/);
+  // A logo chosen as a file: the owner sees it at once, visitors once the form that names it is published, and a copy gets its own.
+  {
+    const png = (end) => Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from(end)]).toString("base64");
+    const own = (await request("/api/forms", { method: "POST", cookie: first, body: {}, expected: 201 })).data, ownPath = `/api/forms/${own.id}`;
+    for (const [options, expected] of [[{ cookie: second }, 404], [{}, 401], [{ cookie: first, requestOrigin: "https://attacker.invalid" }, 403]]) await request(`${ownPath}/logo`, { method: "POST", body: { logo: png("one") }, expected, ...options });
+    for (const body of [{ logo: "bm90IGEgcGljdHVyZQ==" }, { logo: png("x".repeat(130 * 1024)) }, { logo: png("one"), more: 1 }]) await request(`${ownPath}/logo`, { method: "POST", cookie: first, body, expected: 400 });
+    const add = async (end) => (await request(`${ownPath}/logo`, { method: "POST", cookie: first, body: { logo: png(end) }, expected: 201 })).data.logoUrl;
+    const one = await add("one"), two = await add("two"); assert.notEqual(one, two); checks++;
+    const seen = async (address, visitor, owner = 200) => { await request(address, { expected: visitor }); await request(address, { cookie: second, expected: visitor }); await request(address, { cookie: first, expected: owner }); };
+    await seen(one, 404);
+    await request(ownPath, { method: "PATCH", cookie: first, body: { ...own.draft, logoUrl: one } }); await seen(one, 404);
+    await request(`${ownPath}/publish`, { method: "POST", cookie: first, body: {} }); await seen(one, 200);
+    await request(ownPath, { method: "PATCH", cookie: first, body: { ...own.draft, logoUrl: two } }); await seen(one, 200); await seen(two, 404);
+    const twin = (await request(`${ownPath}/duplicate`, { method: "POST", cookie: first, body: {}, expected: 201 })).data;
+    assert.ok(twin.draft.logoUrl.includes(twin.id)); checks++; await seen(twin.draft.logoUrl, 404);
+    await request(`${ownPath}/unpublish`, { method: "POST", cookie: first, body: {} }); await seen(one, 404);
+    await request(one.replace(/.{64}$/, "0".repeat(64)), { cookie: first, expected: 404 });
+    for (const id of [own.id, twin.id]) { await request(`/api/forms/${id}/archive`, { method: "POST", cookie: first, body: {} }); await request(`/api/forms/${id}`, { method: "DELETE", cookie: first, body: {} }); }
+    await request(one, { cookie: first, expected: 404 });
+  }
   const copy = (await request(`${path}/duplicate`, { method: "POST", cookie: first, body: {}, expected: 201 })).data;
   assert.notEqual(copy.id, form.id); assert.equal(copy.isPublished, false); assert.equal((await request(`/api/forms/${copy.id}/responses?page=1`, { cookie: first })).data.total, 0); checks += 3;
   const bulkSchema = { title: "Synthetic export-limit fixture", question: { id: randomUUID(), type: "short_text", label: "Fictional", required: false } };

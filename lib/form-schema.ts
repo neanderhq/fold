@@ -59,13 +59,17 @@ function text(value: unknown, name: string, max: number, required = true) {
   if (typeof value !== "string" || (required && !value.trim()) || value.length > max) throw new InputError(`${name} is required (maximum ${max} characters).`);
   return value.trim();
 }
+/** Where a logo chosen as a file is found. */
+export const logoAddress = (formId: string, hash: string) => `/api/public/forms/${formId}/logo/${hash}`;
+export const ownLogo = (value: string) => /^\/api\/public\/forms\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\/logo\/[0-9a-f]{64}$/.test(value);
 export function safeLogo(value: string) {
-  if (!value) return true;
+  if (!value || ownLogo(value)) return true;
   try {
     const url = new URL(value);
     return url.protocol === "https:" && !url.username && !url.password && url.port === "";
   } catch { return false; }
 }
+const badLogo = "This logo can’t be shown. Choose a picture, or remove it.";
 const schemaKeys = ["title", "question", "blocks", "description", "logoUrl", "confirmation", "appearance"];
 const blockKeys = ["id", "type", "label", "required", "description", "options", "min", "max", "startsPage", "followUp"];
 
@@ -141,7 +145,7 @@ export function parseSchema(value: unknown, questionId?: string): FormSchema {
   if (blocks.every(isContent)) throw new InputError("Add at least one question.");
   const result: FormSchema = { title: text(value.title, "Form title", 200), ...(legacy ? { question: blocks[0] } : { blocks }) };
   for (const key of ["description", "logoUrl", "confirmation"] as const) if (value[key] !== undefined) result[key] = text(value[key], key, key === "logoUrl" ? 2048 : 2000, false);
-  if (!safeLogo(result.logoUrl ?? "")) throw new InputError("Use a picture address that starts with https://");
+  if (!safeLogo(result.logoUrl ?? "")) throw new InputError(badLogo);
   if (value.appearance !== undefined) {
     if (!appearances.includes(value.appearance as typeof appearances[number])) throw new InputError("Choose an available appearance.");
     result.appearance = value.appearance as typeof appearances[number];
@@ -161,7 +165,7 @@ export function draftIssues(draft: FormSchema): DraftIssue[] {
   if (!draft.title.trim()) issues.push({ field: "title", message: "Give the form a name." });
   const blocks = blocksOf(draft);
   blocks.forEach((block, index) => attempt(() => { parseBlock(block, index); checkFollowUp(blocks, index); }, { blockId: block.id }));
-  if (!safeLogo(draft.logoUrl ?? "")) issues.push({ field: "logo", message: "Use a picture address that starts with https://" });
+  if (!safeLogo(draft.logoUrl ?? "")) issues.push({ field: "logo", message: badLogo });
   if (!issues.length) attempt(() => parseSchema(draft), {});
   return issues;
 }

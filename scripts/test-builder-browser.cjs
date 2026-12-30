@@ -92,9 +92,10 @@ async function choose(page, label, option) {
 }
 async function builderView(page, view) {
   activePage = page;
-  if (await page.getByRole('group', { name: 'Builder view', exact: true }).isVisible()) {
-    await page.getByRole('group', { name: 'Builder view', exact: true }).getByRole('button', { name: view === 'Edit' ? 'Questions' : view, exact: true }).click();
-  }
+  // Questions and Settings have an address each. The preview takes turns with them on a phone and stands beside them otherwise.
+  const views = page.getByRole('group', { name: 'Builder view', exact: true });
+  if (view !== 'Preview') await views.getByRole('link', { name: view === 'Edit' ? 'Questions' : view, exact: true }).click();
+  else if (await views.getByRole('button', { name: view, exact: true }).isVisible()) await views.getByRole('button', { name: view, exact: true }).click();
 }
 async function save(page) {
   activePage = page;
@@ -128,7 +129,6 @@ async function answerFields(page, schema, prefix = '') {
     browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
     for (const size of [{ name: 'desktop', width: 1440, height: 1000 }, { name: 'mobile', width: 390, height: 844 }]) {
       const contexts = await Promise.all([0, 1, 2].map(() => browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: 1, extraHTTPHeaders: { 'x-forwarded-for': `2001:db8:${randomUUID().slice(0,4)}::1` } })));
-      for (const context of contexts) await context.route('https://fold-assets.example.invalid/logo.svg', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" rx="5" fill="#182225"/><text x="12" y="26" font-size="18" fill="white">Synthetic</text></svg>' }));
       const pages = await Promise.all(contexts.map(context => context.newPage()));
       for (const page of pages) {
         page.setDefaultTimeout(15000);
@@ -193,11 +193,13 @@ async function answerFields(page, schema, prefix = '') {
         if (['Single choice', 'Multiple choice', 'Dropdown'].includes(type)) { await card.getByLabel('Option 1', { exact: true }).fill(`${type} first`); await card.getByLabel('Option 2', { exact: true }).fill(`${type} second`); }
       }
       await owner.getByLabel('Form description', { exact: true }).fill('Synthetic customer feedback. No real customer data.');
-      await tab(owner, 'Settings');
+      await builderView(owner, 'Settings');
       await owner.getByRole('textbox', { name: 'Thank-you message', exact: true }).fill('Thanks, synthetic customer!');
-      await owner.locator('#logo').fill('https://fold-assets.example.invalid/logo.svg');
+      const logo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+      await owner.locator('.fold-form-settings input[type="file"]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: logo });
+      await owner.getByRole('button', { name: 'Change logo', exact: true }).waitFor();
       await save(owner);
-      await tab(owner, 'Edit');
+      await builderView(owner, 'Edit');
       let form = (await api(owner, `/api/forms/${formId}`)).data;
       assert.equal(form.draft.blocks.length, 12);
       assert.equal(form.draft.blocks[0].id, originalQuestionId);

@@ -60,7 +60,7 @@ export function useForm() {
   return value;
 }
 
-/** Holds the open form for its three tabs, so switching between them never interrupts what someone is typing. */
+/** Holds the open form for its pages, so switching between them never interrupts what someone is typing. */
 export function FormProvider({ id, children }: { id: string; children: ReactNode }) {
   const value = useOpenForm(id);
   const { conflict, draft, settle, zone } = value;

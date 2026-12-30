@@ -5,12 +5,12 @@ body { overflow-wrap: break-word; }
 /* The build joins "transform: none; translate: none" of the shared style into one and loses the second. On its own it stays. */
 [data-drawer][data-slot="dialog-content"] { translate: none; }
 
-/* The three tabs of an open form: in the header, and above the page where the header has no room. */
+/* The two tabs of an open form: in the header, and above the page where the header has no room. */
 .fold-form-tabs { position: relative; display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--muted); }
 .fold-form-tabs[data-place="page"] { display: none; }
-.fold-form-tabs a { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 12px; border-radius: 7px; font-size: 14px; line-height: 20px; font-weight: 500; text-decoration: none; color: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground)); }
-.fold-form-tabs a:is(:hover, [aria-current="page"]) { color: var(--foreground); }
-.fold-form-tabs a:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.fold-form-tabs :is(a, button) { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; min-height: 28px; padding: 0 12px; border-radius: 7px; font-size: 14px; line-height: 20px; font-weight: 500; text-decoration: none; color: color-mix(in srgb, var(--muted-foreground) 88%, var(--foreground)); }
+.fold-form-tabs :is(a:is(:hover, [aria-current="page"]), button:is(:hover, [aria-pressed="true"])) { color: var(--foreground); }
+.fold-form-tabs :is(a, button):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* Short messages at the foot of the page. */
 .fold-toaster { position: fixed; inset: auto 16px 20px; z-index: 70; display: flex; justify-content: center; pointer-events: none; }
@@ -62,6 +62,9 @@ body { overflow-wrap: break-word; }
 .fold-answers dd { margin: 4px 0 0; font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fold-drawer-foot { display: flex; align-items: center; gap: 8px; width: 100%; }
 .fold-radio-row { display: flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 400; cursor: pointer; }
+/* The cards of one row end at the same line, each row by itself. */
+.fold-summary-cards { display: grid; gap: 16px; }
+@media (min-width: 1024px) { .fold-summary-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .fold-summary-card { min-width: 0; padding: 20px 24px 24px; }
 .fold-summary-card h2 { font-size: 16px; line-height: 24px; letter-spacing: normal; overflow-wrap: anywhere; }
 .fold-summary-card h2 + p { margin-top: 2px; color: var(--muted-foreground); font-size: 13px; }
@@ -86,7 +89,11 @@ body { overflow-wrap: break-word; }
 .fold-text-button[data-tone="warning"] { color: #b45309; }
 .dark .fold-text-button[data-tone="warning"] { color: #fbbf24; }
 .fold-toolbar + div:not([class*="fold-"]) { padding-top: 16px; }
-.fold-mobile-switch { display: none; }
+.fold-halves { display: flex; }
+.fold-halves :is(a, button) { flex: 1; }
+.fold-halves[data-place="bar"] { display: none; }
+/* It stays in view, so the other half is never far on a long form. */
+.fold-halves[data-place="pane"] { position: sticky; top: 132px; z-index: 10; margin-bottom: 20px; box-shadow: 0 0 0 16px var(--background); clip-path: inset(-16px 0 -8px); }
 .fold-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; min-height: calc(100dvh - 116px); margin: 0 -24px -40px; }
 .fold-edit-pane { min-width: 0; padding: 24px 24px 48px; }
 .fold-editor-intro { margin-bottom: 24px; }
@@ -94,7 +101,7 @@ body { overflow-wrap: break-word; }
 .fold-description-input[data-slot="textarea"] { min-height: 40px; margin: 4px -8px 0; width: calc(100% + 16px); padding: 6px 8px; border-color: transparent; background: none; resize: none; field-sizing: content; color: var(--muted-foreground); }
 :is(.fold-title-input, .fold-description-input):hover { border-color: var(--border) !important; }
 .fold-draft-hint { margin-top: 8px; color: var(--muted-foreground); font-size: 13px; line-height: 20px; }
-.fold-question { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: clip; scroll-margin: 140px 0 24px; }
+.fold-question { min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: clip; scroll-margin: 200px 0 24px; }
 .fold-question.is-selected { border-color: var(--field-focus); }
 .fold-question[data-issue] { border-color: #f59e0b; }
 .fold-issue { margin: 0; padding: 0 16px 10px 44px; color: #b45309; font-size: 13px; line-height: 20px; }
@@ -103,11 +110,21 @@ body { overflow-wrap: break-word; }
 .fold-question-row { display: flex; align-items: center; font-size: 14px; }
 .fold-question-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .fold-block-number { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 6px; background: var(--muted); font-size: 12px; font-weight: 500; }
-.fold-drag-handle { display: flex; align-items: center; justify-content: center; flex: none; width: 30px; min-height: 36px; color: var(--muted-foreground); cursor: grab; }
+.fold-drag-handle { display: flex; align-items: center; justify-content: center; flex: none; width: 30px; min-height: 36px; color: var(--muted-foreground); cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .fold-drag-handle:hover { color: var(--foreground); }
 .fold-drag-handle:active { cursor: grabbing; }
 .fold-drag-handle:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; border-radius: 6px; }
-.fold-question.is-drop-target { outline: 2px dashed #2563eb; outline-offset: 3px; }
+.fold-questions { position: relative; display: grid; gap: 12px; }
+/* While a question is moved: its old place stays empty, a line shows the new one, and the whole question follows the cursor. */
+[data-card-drag], [data-card-drag] * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
+.fold-question.is-dragged { border-color: transparent; background: var(--muted); }
+.fold-question.is-dragged > * { opacity: 0; }
+.fold-drag-picture { position: fixed; inset: 0 auto auto 0; z-index: 100; max-height: 240px; margin: 0; padding: 0; color: inherit; opacity: .7; overflow: hidden; box-shadow: 0 12px 32px rgb(0 0 0 / .22); pointer-events: none; }
+.dark .fold-drag-picture { box-shadow: 0 12px 32px rgb(0 0 0 / .6); }
+.fold-drag-picture.is-selected { mask-image: linear-gradient(#000 180px, transparent 240px); }
+.fold-drop-line { position: absolute; inset-inline: 0; height: 3px; margin-top: -1.5px; border-radius: 2px; background: #2563eb; pointer-events: none; }
+.fold-drop-line::before { content: ""; position: absolute; left: -4px; top: -3px; width: 9px; height: 9px; border-radius: 50%; background: inherit; }
+.dark .fold-drop-line { background: #60a5fa; }
 .fold-page-break { padding: 6px 12px; border-bottom: 1px solid var(--edge); background: var(--muted); color: var(--secondary-foreground); font-size: 12px; font-weight: 600; }
 /* Labels and choices can be edited directly; advanced controls stay tucked away. */
 .fold-question-heading { gap: 6px; align-items: center; padding: 8px 10px 8px 0; }
@@ -129,9 +146,11 @@ body { overflow-wrap: break-word; }
 .fold-summary { display: flex; flex-wrap: wrap; gap: 0 8px; min-width: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .fold-summary > span { color: var(--muted-foreground); font-weight: 400; }
 .fold-add-block { width: 100%; min-height: 44px; border-style: dashed; }
-.fold-preview-pane { min-width: 0; padding: 0 24px 48px; border-left: 1px solid var(--edge); background: var(--sidebar); }
-.fold-preview-toolbar { display: flex; position: sticky; top: 116px; z-index: 10; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-block: 16px; background: var(--sidebar); }
+/* The preview has its own place to scroll, so nothing on the left moves it. */
+.fold-preview-pane { position: sticky; top: 116px; align-self: start; height: calc(100dvh - 116px); overflow-y: auto; min-width: 0; padding: 0 24px 48px; border-left: 1px solid var(--edge); background: var(--sidebar); }
+.fold-preview-toolbar { display: flex; position: sticky; top: 0; z-index: 10; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-block: 16px; background: var(--sidebar); }
 .fold-preview-caption { color: var(--muted-foreground); font-size: 13px; line-height: 20px; }
+.fold-preview-switches { display: flex; flex-wrap: wrap; gap: 8px; }
 .fold-device-switch { display: inline-flex; flex: none; gap: 2px; padding: 3px; border-radius: 10px; background: var(--muted); }
 .fold-device-switch [data-slot="button"][aria-pressed="true"] { background: var(--segment-active); box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
 .fold-preview-sheet, .fold-public-sheet { min-width: 0; margin: 0 auto; padding: 24px; border: 1px solid var(--border); border-radius: 14px; background: var(--form-paper); overflow-wrap: anywhere; }
@@ -176,9 +195,13 @@ body { overflow-wrap: break-word; }
 [data-zone-list] [role="option"] > svg { width: 16px; height: 16px; }
 [data-zone-list] [data-active] { background: var(--accent); }
 [data-zone-list] > p { padding: 12px; color: var(--muted-foreground); }
-.fold-settings-page { display: grid; gap: 28px; max-width: 880px; margin: 24px auto 0; }
-.fold-settings-page [data-page-heading] { margin: 0; }
-.fold-settings-page section > h2 { font-size: 16px; line-height: 24px; letter-spacing: normal; }
+.fold-form-settings { display: grid; gap: 28px; container-type: inline-size; }
+.fold-form-settings > section { display: grid; gap: 12px; }
+.fold-form-settings > .fold-draft-hint { margin: 0; }
+.fold-form-settings section > h2 { font-size: 16px; line-height: 24px; letter-spacing: normal; }
+.fold-form-settings [data-setting-row] { padding: 16px; }
+.fold-form-settings [data-picture="logo"] svg { width: 18px; height: 18px; }
+.fold-row-problem { margin: 0; padding: 0 16px 16px; color: var(--destructive); font-size: 14px; line-height: 20px; }
 .fold-recent { padding: 4px 12px; border-top: 1px solid var(--edge); }
 .fold-recent ul { margin: 0; padding: 0 12px 8px; list-style: none; }
 .fold-recent li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; }
@@ -197,6 +220,17 @@ body { overflow-wrap: break-word; }
 .fold-appearance-option > span:last-child { display: block; color: var(--muted-foreground); font-size: 13px; line-height: 20px; }
 .fold-appearance-sample { display: block; padding: 14px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--form-page); font-family: var(--font-heading-family); font-size: 24px; line-height: 32px; }
 .fold-appearance-sample > span { display: block; width: 36px; height: 5px; margin-top: 8px; border-radius: 3px; background: var(--primary); }
+/* Beside the preview there is less room: the styles stand as rows. */
+@container (max-width: 460px) {
+  .fold-appearance-options { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .fold-appearance-option { display: grid; grid-template-columns: 64px minmax(0, 1fr); align-items: center; column-gap: 12px; padding: 8px; }
+  .fold-appearance-option > .fold-appearance-sample { grid-row: 1 / 3; padding: 6px 10px 8px; font-size: 18px; line-height: 24px; }
+  .fold-appearance-option .fold-appearance-sample > span { width: 28px; height: 4px; margin-top: 4px; }
+  .fold-appearance-option > strong { align-self: end; margin: 0; }
+  .fold-appearance-option > span:last-child { align-self: start; }
+  .fold-form-settings [data-setting-row=""]:not(:has([data-picture-setting])) { grid-template: auto / minmax(0, 1fr); row-gap: 8px; }
+  .fold-form-settings [data-setting-row=""]:not(:has([data-picture-setting])) > [data-setting-value] { text-align: start; }
+}
 
 /* New form */
 .fold-starter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -307,22 +341,24 @@ body { overflow-wrap: break-word; }
   .fold-toolbar { margin: 0 -16px; padding-inline: 16px; }
   .fold-form-tabs[data-place="header"] { display: none; }
   .fold-form-tabs[data-place="page"] { display: flex; margin-bottom: 16px; }
-  .fold-form-tabs a { min-height: 44px; flex: 1; }
+  .fold-form-tabs:not(.fold-halves) a { min-height: 44px; flex: 1; }
   .fold-split { margin: 0 -16px -32px; }
 }
 @media (max-width: 767px) {
-  [data-page-heading] [data-slot="button"], .fold-settings-page :is([data-slot="input"], [data-setting-value] > [data-slot="button"], [data-setting-value] > div > [data-slot="button"]), .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
+  [data-page-heading] [data-slot="button"], .fold-form-settings :is([data-slot="input"], [data-setting-value] > [data-slot="button"], [data-setting-value] > div > [data-slot="button"]), .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
   /* One row that stays: saving and publishing are in reach on a long form too. */
   .fold-toolbar { padding-block: 8px; }
   .fold-save-actions { flex: none; gap: 8px; }
   .fold-save-actions > * { min-height: 44px; min-width: 44px; }
   .fold-save-status:not([data-save-state="error"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .fold-mobile-switch { display: flex; gap: 4px; margin: 0 -16px; padding: 8px 16px; border-bottom: 1px solid var(--edge); background: var(--background); }
-  .fold-mobile-switch button { flex: 1; min-height: 44px; }
+  .fold-halves[data-place="pane"] { display: none; }
+  .fold-halves[data-place="bar"] { display: flex; margin-top: 12px; }
+  .fold-split[data-view="preview"] { margin-top: 12px; }
+  .fold-halves :is(a, button) { min-height: 44px; }
   .fold-split { display: block; }
   .fold-split[data-view="edit"] .fold-preview-pane, .fold-split[data-view="preview"] .fold-edit-pane { display: none; }
   .fold-edit-pane { padding: 20px 16px 40px; }
-  .fold-preview-pane { padding: 0 16px 40px; border-left: 0; }
+  .fold-preview-pane { position: static; height: auto; overflow: visible; padding: 0 16px 40px; border-left: 0; }
   .fold-preview-toolbar { position: static; }
   .fold-preview-sheet { padding: 24px 16px; }
   .fold-public { padding: 0 16px 32px; }
@@ -357,7 +393,6 @@ body { overflow-wrap: break-word; }
   .fold-question-tools button:not([role]) { width: 44px; height: 44px; }
   .fold-title-input, .fold-question-settings [data-slot="input"], .fold-question-constraints [data-slot="input"], [data-empty-state] [data-slot="button"] { min-height: 44px; }
   .fold-pager [data-slot="button"] { width: 44px; height: 44px; }
-  .fold-appearance-option { padding: 7px; }
   :is(.fold-public, .fold-preview-sheet) [data-slot="button"] { min-height: 44px; }
 }
 

@@ -40,7 +40,7 @@ function ReadyLink(props: ComponentProps<typeof Link>) { return <Link prefetch {
 
 export function WorkspaceShell({ view, children }: { view: WorkspaceView; children: ReactNode }) {
   const path = usePathname();
-  usePanelFold(/^\/forms\/[^/]+$/.test(path));
+  usePanelFold(/^\/forms\/[^/]+(\/settings)?$/.test(path));
   const [user, changeUser] = useState(view.user);
   const [workspace, changeWorkspace] = useState(view.workspace);
   const [counts, setCounts] = useState(view.counts);
@@ -136,9 +136,10 @@ export function WorkspaceShell({ view, children }: { view: WorkspaceView; childr
 }
 
 function FormTabs({ id, path, place }: { id: string; path: string; place: "header" | "page" }) {
-  const tabs = [{ label: "Edit", href: `/forms/${id}` }, { label: "Responses", href: `/forms/${id}/responses` }, { label: "Settings", href: `/forms/${id}/settings` }];
+  const tabs = [{ label: "Edit", href: `/forms/${id}` }, { label: "Responses", href: `/forms/${id}/responses` }];
+  const open = path === `/forms/${id}/settings` ? tabs[0].href : path;
   return <nav aria-label="Form" data-slide-track="" data-place={place} className="fold-form-tabs">
     <SlideMark className="rounded-md bg-[var(--segment-active)] shadow-sm" />
-    {tabs.map(tab => <ReadyLink key={tab.href} href={tab.href} aria-current={path === tab.href ? "page" : undefined}>{tab.label}</ReadyLink>)}
+    {tabs.map(tab => <ReadyLink key={tab.href} href={tab.href} aria-current={open === tab.href ? "page" : undefined}>{tab.label}</ReadyLink>)}
   </nav>;
 }

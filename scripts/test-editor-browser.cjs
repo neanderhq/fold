@@ -84,13 +84,40 @@ let browser;
     assert.deepEqual({ ...duplicate, id: form.draft.blocks[1].id }, form.draft.blocks[1]);
     await page.getByRole('button', { name: 'Move question 3 up', exact: true }).click(); await saved(page);
     assert.equal((await read()).draft.blocks[1].id, duplicate.id);
-    await page.getByRole('button', { name: 'Drag question 2 to another place', exact: true }).dragTo(page.locator('.fold-question').first());
+    // The whole question follows the cursor from where it was taken, and Escape puts it back.
+    const cards = page.locator('.fold-question:not(.fold-drag-picture)'), carried = page.locator('.fold-drag-picture');
+    const take = async () => {
+      const grip = await page.getByRole('button', { name: 'Drag question 2 to another place', exact: true }).boundingBox(), card = await cards.nth(1).boundingBox();
+      const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+      await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 6, y + 8);
+      const box = await carried.boundingBox();
+      assert.ok(Math.abs(box.x - card.x - 6) < 1 && Math.abs(box.y - card.y - 8) < 1 && Math.abs(box.width - card.width) < 1);
+      const first = await cards.first().boundingBox(); await page.mouse.move(x, first.y + 4, { steps: 5 });
+      await page.locator('.fold-drop-line').waitFor();
+    };
+    await take(); await page.keyboard.press('Escape'); await carried.waitFor({ state: 'detached' }); await page.mouse.up();
+    assert.equal(await cards.nth(1).getAttribute('data-block-id'), duplicate.id);
+    await take(); await page.mouse.up(); await carried.waitFor({ state: 'detached' });
     await saved(page); assert.equal((await read()).draft.blocks[0].id, duplicate.id);
+    await page.getByText('Question moved to place 1', { exact: true }).waitFor(); await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await saved(page); assert.equal((await read()).draft.blocks[1].id, duplicate.id);
     passed('Picker, question duplication, keyboard-accessible move controls and real dragging preserve IDs');
 
-    await page.getByRole('navigation', { name: 'Form', exact: true }).getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click();
+    await page.getByRole('group', { name: 'Builder view', exact: true }).getByRole('link', { name: 'Settings', exact: true }).click();
+    // Settings open beside the preview, which shows every change at once and keeps the test answers.
+    await page.waitForURL(`**/forms/${id}/settings`); const draftPreview = page.getByRole('region', { name: 'Draft preview', exact: true });
     await page.getByRole('textbox', { name: 'Thank-you message', exact: true }).fill('Thanks for your fictional response!');
-    await saved(page);
+    await draftPreview.getByText('Thanks for your fictional response!', { exact: true }).waitFor();
+    await draftPreview.getByRole('button', { name: 'Form', exact: true }).click(); await page.getByRole('radio', { name: /^Meadow/ }).check({ force: true });
+    assert.equal(await page.locator('.fold-preview-sheet').getAttribute('data-form-appearance'), 'meadow');
+    const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    // What is typed while the picture is on its way stays.
+    await page.route('**/logo', async route => { await new Promise(done => setTimeout(done, 600)); await route.continue(); });
+    await page.locator('.fold-form-settings input[type="file"]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: picture });
+    await page.getByRole('textbox', { name: 'Thank-you message', exact: true }).fill('Thanks, typed meanwhile!');
+    const logo = await draftPreview.getByAltText('Form logo').getAttribute('src'); assert.equal((await context.request.get(logo)).headers()['content-type'], 'image/png');
+    await page.getByRole('button', { name: 'Change logo', exact: true }).waitFor(); await page.unroute('**/logo'); await saved(page);
+    assert.equal((await read()).draft.confirmation, 'Thanks, typed meanwhile!'); await page.reload(); await draftPreview.getByAltText('Form logo').waitFor();
     await page.getByRole('button', { name: 'Publish', exact: true }).click();
     const sharing = page.getByRole('dialog', { name: 'Share your form', exact: true }); await sharing.waitFor();
     assert.ok((await sharing.getByLabel('Public link', { exact: true }).inputValue()).endsWith(`/f/${id}`));
