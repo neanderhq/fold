@@ -192,7 +192,9 @@ let browser;
     const answer = (await json(await owner.request.get(`/api/forms/${id}/responses?page=1`))).records[0].id;
     for (const view of ['', 'view=summary&']) {
       await page.route(/\/responses/, route => route.request().resourceType() === 'document' ? route.continue() : hold(route)); await page.goto(`/forms/${id}/responses?${view}response=${answer}`);
-      await page.getByRole('dialog').locator('[data-heart]').waitFor(); assert.equal(await page.locator('[data-heart]:visible').count(), 1, 'an opened response shows the only logo');
+      await page.getByRole('dialog').locator('[data-heart]').waitFor();
+      await page.waitForTimeout(200); // Past the 140 ms in which no logo is drawn yet.
+      assert.equal(await page.locator('[data-heart]:visible').count(), 1, 'an opened response shows the only logo');
       await page.unroute(/\/responses/); letGo(); await page.getByRole('dialog').getByText(/^Sent /).waitFor();
     }
     await publicPage.route(slow, route => route.abort()); await publicPage.goto(`/f/${id}`);
