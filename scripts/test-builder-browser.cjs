@@ -71,6 +71,7 @@ const tab = (page, name) => page.getByRole('navigation', { name: 'Form', exact: 
 async function rowAction(page, title, action) {
   await page.getByRole('button', { name: `More actions for ${title}`, exact: true }).click();
   await page.getByRole('menuitem', { name: action, exact: true }).click();
+  await page.locator('[role=menu]').waitFor({ state: 'detached' });
 }
 async function create(page, title) {
   activePage = page;
@@ -227,16 +228,16 @@ async function answerFields(page, schema, prefix = '') {
       await save(owner);
       assert.deepEqual((await api(owner, `/api/forms/${formId}`)).data.draft, form.draft);
       passed(`${size.name}: an unfinished choice is saved, marked at its question and never empties the preview`);
-      for (const mode of ['Desktop', 'Mobile']) {
+      for (const mode of ['Desktop', 'Phone']) {
         activePage = owner;
         await owner.getByLabel('Form title', { exact: true }).fill(`Draft preview ${size.name} ${mode}`);
         await builderView(owner, 'Preview');
         await owner.getByRole('button', { name: mode, exact: true }).click();
         const previewRegion = owner.getByRole('region', { name: 'Draft preview', exact: true });
         await previewRegion.getByRole('heading', { name: `Draft preview ${size.name} ${mode}`, exact: true }).waitFor();
-        for (const device of ['Desktop', 'Mobile']) assert.equal(await previewRegion.getByRole('button', { name: device, exact: true }).isVisible(), true);
+        for (const device of ['Desktop', 'Phone']) assert.equal(await previewRegion.getByRole('button', { name: device, exact: true }).isVisible(), true);
         await answerFields(owner, form.draft, 'preview-');
-        for (const name of ['Share', 'Publish', 'Desktop', 'Mobile']) {
+        for (const name of ['Share', 'Publish', ...size.name === 'desktop' ? ['Desktop', 'Phone'] : []]) {
           const bounds = await owner.getByRole('button', { name, exact: true }).boundingBox();
           assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height, `${size.name}: ${name} remains in the scrolled viewport`);
         }
@@ -289,7 +290,7 @@ async function answerFields(page, schema, prefix = '') {
       await shot(owner, `${size.name}-filtered-empty`);
       await owner.getByRole('button', { name: 'Clear filters', exact: true }).click();
       assert.equal(await owner.getByLabel('Search answers', { exact: true }).inputValue(), '');
-      assert.equal(await owner.getByRole('button', { name: /^From: / }).count(), 0);
+      await owner.getByRole('button', { name: /^From: / }).waitFor({ state: 'hidden' });
       await listed(owner, '1 response');
       const downloadPromise = owner.waitForEvent('download');
       await owner.getByRole('button', { name: 'Export CSV', exact: true }).click();
@@ -343,7 +344,7 @@ async function answerFields(page, schema, prefix = '') {
         assert.equal(file.suggestedFilename(), 'Untitled form responses.csv');
         const whole = fs.readFileSync(await file.path(), 'utf8');
         assert.equal(whole.split('"Broad export field 0"').length, 2, 'The joined file has one line of headings');
-        const exported = Array.from(whole.matchAll(/^"([0-9a-f-]{36})",/gm), match => match[1]);
+        const exported = Array.from(whole.matchAll(/,"([0-9a-f-]{36})"\r$/gm), match => match[1]);
         assert.deepEqual(exported.sort(), expected);
         passed('desktop: a large filtered response set arrives as one file with one line of headings');
       }
@@ -374,6 +375,9 @@ async function answerFields(page, schema, prefix = '') {
       const renaming = owner.getByRole('dialog');
       await renaming.getByRole('textbox').fill(renamed);
       await renaming.getByRole('textbox').press('Enter');
+      await renaming.waitFor({ state: 'hidden' });
+      // The keyboard goes on where it was: at the row's menu button.
+      await owner.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.startsWith('More actions for'));
       await inList(renamed).waitFor();
       await rowAction(owner, renamed, 'Duplicate');
       await inList(`${renamed} (copy)`).waitFor();
@@ -387,6 +391,7 @@ async function answerFields(page, schema, prefix = '') {
       await closing.getByText('This form is live.', { exact: false }).waitFor();
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`)).status, 200, 'A live link stays open until the owner agrees');
       await closing.getByRole('button', { name: 'Archive', exact: true }).click();
+      await closing.waitFor({ state: 'hidden' });
       await inList(renamed).waitFor({ state: 'hidden' });
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`, 'POST', { answers: {} })).status, 404);
       activePage = owner;

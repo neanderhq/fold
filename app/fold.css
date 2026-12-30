@@ -287,11 +287,12 @@ body { overflow-wrap: break-word; }
 }
 @media (max-width: 767px) {
   [data-page-heading] [data-slot="button"], .fold-settings-page [data-slot="input"], .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
-  .fold-toolbar { position: static; flex-wrap: wrap; padding-top: 0; }
-  .fold-save-actions { width: 100%; }
-  .fold-save-actions > * { min-height: 44px; }
-  .fold-save-actions > [data-action="primary"] { flex: 1; }
-  .fold-mobile-switch { display: flex; position: sticky; top: 56px; z-index: 15; gap: 4px; margin: 0 -16px; padding: 8px 16px; border-bottom: 1px solid var(--edge); background: var(--background); }
+  /* One row that stays: saving and publishing are in reach on a long form too. */
+  .fold-toolbar { padding-block: 8px; }
+  .fold-save-actions { flex: none; gap: 8px; }
+  .fold-save-actions > * { min-height: 44px; min-width: 44px; }
+  .fold-save-status:not([data-save-state="error"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .fold-mobile-switch { display: flex; gap: 4px; margin: 0 -16px; padding: 8px 16px; border-bottom: 1px solid var(--edge); background: var(--background); }
   .fold-mobile-switch button { flex: 1; min-height: 44px; }
   .fold-split { display: block; }
   .fold-split[data-view="edit"] .fold-preview-pane, .fold-split[data-view="preview"] .fold-edit-pane { display: none; }

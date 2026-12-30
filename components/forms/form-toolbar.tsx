@@ -54,7 +54,7 @@ export function FormToolbar({ showIssue, children }: { showIssue: (issue: DraftI
         <ShareDialog form={form} origin={origin} busy={Boolean(busy)} open={sharing} onOpenChange={setSharing} onUnpublish={async () => {
           if (await run("unpublish")) toast("The form is closed. Its link no longer takes responses.");
         }} />
-        {!form.archived && <Button data-action="primary" aria-busy={busy === "publish"} disabled={Boolean(busy) || (form.isPublished && !changed)} title={form.isPublished && !changed ? "Everything is live" : undefined} onClick={askToPublish}><Send aria-hidden="true" />{form.isPublished ? "Publish changes" : "Publish"}</Button>}
+        {!form.archived && <Button data-action="primary" aria-busy={busy === "publish"} disabled={Boolean(busy) || (form.isPublished && !changed)} title={form.isPublished && !changed ? "Everything is live" : undefined} onClick={askToPublish}><Send aria-hidden="true" /><span>Publish{form.isPublished && <span className="max-md:sr-only"> changes</span>}</span></Button>}
         {form.archived && <Button data-action="primary" disabled={Boolean(busy)} onClick={async () => { if (await run("restore")) toast("Restored as a draft. Publish it to open its link again."); }}>Restore</Button>}
       </div>
     </div>
