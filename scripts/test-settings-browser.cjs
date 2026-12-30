@@ -27,6 +27,8 @@ const another = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADEl
     const page = await owner.newPage(), errors = []; page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
     const side = page.locator('#app-sidebar');
     // The picture is the button. Without one it opens the file chooser at once, with one a small menu.
+    // Playwright stops catching file choosers while nothing listens, and can miss the next one on a slow machine.
+    page.on('filechooser', () => {});
     const choose = async (press, buffer) => { const [chooser] = await Promise.all([page.waitForEvent('filechooser'), press()]); await chooser.setFiles(buffer ? { name: 'me.png', mimeType: 'image/png', buffer } : []); };
     const pictureMenu = async (what, action) => { await page.getByRole('button', { name: `Change ${what}` }).click(); await page.getByRole('menuitem', { name: action }).click(); };
 
