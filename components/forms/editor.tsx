@@ -138,7 +138,7 @@ export function Editor() {
     {halves("bar")}
     <div className="fold-split" data-view={mobileView}>
       <section aria-label="Form editor" className="fold-edit-pane">
-        {halves("pane")}
+        <div className="fold-halves-row">{halves("pane")}</div>
         {settings ? <FormSettings show={setPreviewPage} /> : <>
         <div className="fold-editor-intro">
           <Label htmlFor="title" className="sr-only">Form title</Label><Input id="title" value={draft.title} maxLength={200} placeholder="Name your form" className="fold-title-input" aria-invalid={!draft.title.trim() || undefined} onChange={event => edit({ ...draft, title: event.target.value })} />
