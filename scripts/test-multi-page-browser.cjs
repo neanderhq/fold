@@ -45,7 +45,7 @@ async function main() {
     const editor = await owner.newPage();
     editor.setDefaultTimeout(12000);
     await editor.goto('/');
-    await editor.getByRole('button', { name: 'New form', exact: true }).click();
+    await editor.getByRole('button', { name: 'New form', exact: true }).first().click();
     await editor.getByRole('button', { name: /^Workshop registration/ }).click();
     await editor.getByLabel('Form title', { exact: true }).waitFor();
     const id = new URL(editor.url()).pathname.split('/')[2];

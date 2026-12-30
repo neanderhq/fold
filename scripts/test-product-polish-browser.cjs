@@ -32,7 +32,7 @@ let browser;
     for (const tab of [page, publicPage]) { tab.setDefaultTimeout(15000); tab.on('pageerror', error => errors.push(error.message)); }
     const starters = [];
     for (const title of ['Customer feedback', 'Workshop registration', 'Project enquiry']) {
-      await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).click();
+      await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).first().click();
       await capture(page, `starter-picker-${starters.length}`);
       await page.getByRole('dialog', { name: 'New form', exact: true }).getByRole('button', { name: new RegExp(`^${title}`) }).click();
       await page.getByLabel('Form title', { exact: true }).waitFor();
@@ -173,7 +173,7 @@ let browser;
     assert.deepEqual(await json(await owner.request.get(`${path}/responses/${original.id}`)), original);
     passed('Renaming and changing a rating scale preserves old answer snapshots and separate summaries');
 
-    await page.setViewportSize({ width: 375, height: 900 }); await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).click(); await capture(page, 'starter-picker-mobile');
+    await page.setViewportSize({ width: 375, height: 900 }); await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).first().click(); await capture(page, 'starter-picker-mobile');
     await page.getByRole('button', { name: 'Close', exact: true }).click(); await page.goto(`/forms/${id}`); await page.getByLabel('Form title', { exact: true }).waitFor(); await capture(page, 'editor-mobile');
     await page.getByRole('group', { name: 'Builder view', exact: true }).getByRole('link', { name: 'Settings', exact: true }).click(); await capture(page, 'settings-mobile');
     // Slow answers: one logo with a heartbeat, no scroll bars, still when motion is off, and never without an end.
