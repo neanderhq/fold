@@ -20,7 +20,6 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/components/workspace/toast";
@@ -30,7 +29,7 @@ import { Confirm, EmptyList, ListProblem, Pager } from "./list-parts";
 import { Rating, ResponseDrawer } from "./response-drawer";
 import { downloadResponses } from "./response-export";
 import { ResponseSummary } from "./response-summary";
-import { ErrorNotice } from "./shared";
+import { ErrorNotice, Loading } from "./shared";
 
 /** Who answered, as far as the form asks for it: a name, else an address, else the first short answer. */
 export function personColumn(columns: ResponseColumn[]) {
@@ -142,18 +141,18 @@ export function Responses() {
       </div>
       <TabsContent value="summary">{view === "summary" && <ResponseSummary id={id} query={filters.toString()} filtered={filtered} clear={clear} />}</TabsContent>
       <TabsContent value="responses" className="grid min-w-0 gap-4">
-        <span role="status" className="sr-only">{waiting ? "Loading responses…" : filtered ? `${plural(total, "response")} found` : ""}</span>
+        <span role="status" className="sr-only">{waiting && data ? "Loading responses…" : filtered ? `${plural(total, "response")} found` : ""}</span>
         {error ? <ListProblem message={error.message} retry={() => void refresh()} /> :
+          !data ? <Loading label="Loading responses…" /> :
           <div data-table-frame="" role="region" tabIndex={0} aria-label="Responses" aria-busy={waiting} className="fold-answer-table overflow-x-auto">
             <Table>
               <TableHeader><TableRow>
                 <TableHead className="w-10"><Checkbox data-record-check="" data-select-all="" aria-label="Select all responses on this page" disabled={!rows.length} checked={chosen.length > 0 && (chosen.length === rows.length || "indeterminate")} onCheckedChange={on => setPicked(on === true ? rows.map(row => row.id) : [])} /></TableHead>
-                <TableHead data-list-count="" className="min-w-44 whitespace-nowrap tabular-nums">{!data ? "Responses" : chosen.length ? `${chosen.length} of ${rows.length} selected` : filtered ? `${total.toLocaleString("en-US")} of ${plural(all, "response")}` : plural(total, "response")}</TableHead>
+                <TableHead data-list-count="" className="min-w-44 whitespace-nowrap tabular-nums">{chosen.length ? `${chosen.length} of ${rows.length} selected` : filtered ? `${total.toLocaleString("en-US")} of ${plural(all, "response")}` : plural(total, "response")}</TableHead>
                 {shown.map(column => <TableHead key={column.id} title={column.label}><span className="fold-column-name">{column.label}</span></TableHead>)}
                 <TableHead>Sent</TableHead>
               </TableRow></TableHeader>
               <TableBody>
-                {!data && [0, 1, 2, 3].map(row => <TableRow key={row} aria-hidden="true">{[4, 32, 40, 40, 24].map((width, cell) => <TableCell key={cell}><Skeleton data-loader="shimmer" className="h-5" style={{ width: width * 4 }} /></TableCell>)}</TableRow>)}
                 {rows.map(row => <TableRow key={row.id} data-press-row="" data-state={picked.includes(row.id) ? "selected" : undefined} onClick={event => { if (!(event.target as Element).closest("a, button, label") && !window.getSelection()?.toString()) show(row.id); }}>
                   <TableCell><label className="grid size-4 place-items-center"><Checkbox data-record-check="" aria-label={`Select ${nameOf(row)}`} checked={picked.includes(row.id)} onCheckedChange={on => setPicked(now => on === true ? [...now, row.id] : now.filter(item => item !== row.id))} /></label></TableCell>
                   <TableCell><button type="button" className="fold-row-open" title={nameOf(row)} onClick={() => show(row.id)}>{person ? nameOf(row) : "Open response"}</button></TableCell>

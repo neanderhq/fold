@@ -4,13 +4,13 @@ import type { QuestionSummary } from "@/lib/response-summary";
 import { plural } from "@/lib/dates";
 import { useApi } from "@/lib/use-api";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyList, ListProblem } from "./list-parts";
+import { Loading } from "./shared";
 
 export function ResponseSummary({ id, query, filtered, clear }: { id: string; query: string; filtered: boolean; clear: () => void }) {
   const { data, error, refresh } = useApi<QuestionSummary[]>(`/api/forms/${id}/summary?${query}`, id);
   if (error) return <ListProblem message={error.message} retry={() => void refresh()} />;
-  if (!data) return <div role="status" className="fold-summary-cards"><span className="sr-only">Loading summary…</span>{[0, 1].map(item => <Skeleton key={item} data-loader="shimmer" className="h-56 rounded-xl" />)}</div>;
+  if (!data) return <Loading label="Loading summary…" />;
   if (!data.length) return <div data-panel=""><EmptyList filtered={filtered} icon={<BarChart3 />} title={filtered ? "No matching answers" : "Nothing to count yet"} action={filtered ? <Button data-action="secondary" variant="outline" onClick={clear}>Clear filters</Button> : undefined}>{filtered ? "Try another word or clear the filters." : "Ratings and choices are added up here as answers arrive."}</EmptyList></div>;
   // The same question can stand here twice when its choices were changed between two versions.
   const labels = data.map(summary => summary.label);

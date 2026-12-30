@@ -25,7 +25,7 @@ let browser;
     const ip = `2001:db8:${marker.slice(0, 4)}:${marker.slice(4, 8)}::1`;
     await json(await context.request.post('/api/auth/sign-up/email', { headers: { origin, 'x-forwarded-for': ip }, data: { name: 'Fictional editor owner', email, password } }));
     await page.goto('/'); await page.getByRole('heading', { name: 'Active forms', exact: true }).waitFor();
-    await page.getByRole('button', { name: 'New form', exact: true }).click();
+    await page.getByRole('button', { name: 'New form', exact: true }).first().click();
     await page.getByRole('button', { name: /^Blank form/ }).click();
     await page.getByLabel('Form title', { exact: true }).waitFor();
     const id = new URL(page.url()).pathname.split('/')[2], path = `/api/forms/${id}`;

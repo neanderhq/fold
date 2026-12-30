@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Loading } from "@/components/forms/shared";
 import { Switch } from "@/components/ui/switch";
 import { useWorkspace } from "./shell";
 import { toast } from "./toast";
@@ -136,7 +136,7 @@ export function NotificationsSettings() {
   const { data, error, refresh } = useApi<Alerts>("/api/me/notifications", "notifications");
   const [wanted, setWanted] = useState<Record<string, boolean>>({}), [problems, setProblems] = useState<Record<string, string>>({});
   const [query, setQuery] = useState(""), [shown, setShown] = useState(firstForms);
-  if (!data) return error ? <div data-panel="" className="grid justify-items-start gap-3 p-4"><p role="alert">{error.message}</p><Button variant="outline" data-action="secondary" onClick={() => void refresh()}>Try again</Button></div> : <SettingRows>{[1, 2, 3].map(item => <SettingRow key={item} id={`loading-${item}`} label=""><Skeleton className="h-5 w-9 rounded-full" /></SettingRow>)}</SettingRows>;
+  if (!data) return error ? <div data-panel="" className="grid justify-items-start gap-3 p-4"><p role="alert">{error.message}</p><Button variant="outline" data-action="secondary" onClick={() => void refresh()}>Try again</Button></div> : <Loading label="Loading notifications…" />;
   if (!data.forms.length) return <SettingRows><SettingRow id="none" label="No active forms yet" help="Create a form first. Its switch then appears here."><Button asChild variant="outline" data-action="secondary"><Link href="/">Go to your forms</Link></Button></SettingRow></SettingRows>;
   async function change(id: string, on: boolean) {
     setWanted(now => ({ ...now, [id]: on })); setProblems(now => ({ ...now, [id]: "" }));

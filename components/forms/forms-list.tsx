@@ -14,13 +14,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useWorkspace } from "@/components/workspace/shell";
 import { toast } from "@/components/workspace/toast";
 import { Confirm, EmptyList, ListProblem, Pager } from "./list-parts";
 import { NewFormDialog } from "./new-form-dialog";
-import { ErrorNotice, StatusPill } from "./shared";
+import { ErrorNotice, Loading, StatusPill } from "./shared";
 
 const states = [{ value: "published", label: "Published" }, { value: "changes", label: "Unpublished changes" }, { value: "draft", label: "Draft" }];
 
@@ -86,19 +85,19 @@ export function FormsList({ archived }: { archived: boolean }) {
           <Input type="search" placeholder="Search forms" value={search} maxLength={200} onChange={event => { setSearch(event.target.value); if (page > 1) go({ page: 1 }); }} />
         </label>
       </div>
-      <span role="status" className="sr-only">{waiting ? "Loading forms…" : words ? `${plural(total, "form")} found` : ""}</span>
+      <span role="status" className="sr-only">{waiting && data ? "Loading forms…" : words ? `${plural(total, "form")} found` : ""}</span>
       {loadError ? <ListProblem message={loadError.message} retry={() => void refresh()} /> :
+        !data ? <Loading label="Loading forms…" /> :
         <div data-table-frame="" role="region" tabIndex={0} aria-label={archived ? "Archived forms" : "Active forms"} aria-busy={waiting} className="overflow-x-auto">
           <Table>
             <TableHeader><TableRow>
-              <TableHead data-list-count="" className="min-w-56 whitespace-nowrap tabular-nums">{data ? plural(total, "form") : <Skeleton data-loader="shimmer" className="h-4 w-16" />}</TableHead>
+              <TableHead data-list-count="" className="min-w-56 whitespace-nowrap tabular-nums">{plural(total, "form")}</TableHead>
               {!archived && <TableHead>Status</TableHead>}
               <TableHead className="text-right">Responses</TableHead>
               <TableHead>Last edited</TableHead>
               <TableHead className="w-10"><span className="sr-only">Actions</span></TableHead>
             </TableRow></TableHeader>
             <TableBody>
-              {!data && [0, 1, 2].map(row => <TableRow key={row} aria-hidden="true">{(archived ? [56, 10, 24, 8] : [56, 24, 10, 24, 8]).map((width, cell) => <TableCell key={cell}><Skeleton data-loader="shimmer" className={cell ? "h-5" : "h-10"} style={{ width: width * 4 }} /></TableCell>)}</TableRow>)}
               {rows.map(form => <TableRow key={form.id} data-press-row="" onClick={event => { if (!(event.target as Element).closest("a, button, [role=menu]") && !window.getSelection()?.toString()) router.push(`/forms/${form.id}`); }}>
                 <TableCell>
                   <div className="fold-name-cell">
