@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LoaderCircle, Monitor, Moon, Search, Sun } from "lucide-react";
+import { Bell, CircleUserRound, KeyRound, LoaderCircle, Monitor, Moon, Search, Settings2, Sun, SunMoon } from "lucide-react";
 import { api, messageOf } from "@/lib/api-client";
 import { useApi } from "@/lib/use-api";
 import type { WorkspaceView } from "@/lib/form-types";
 import { ChoiceCards } from "@/components/house/choice-cards";
+import { InitialsAvatar } from "@/components/house/initials-avatar";
 import { InlineText } from "@/components/house/inline-text";
 import { PictureSetting } from "@/components/house/picture-setting";
 import { SecretInput } from "@/components/house/secret-input";
@@ -26,12 +27,12 @@ import { ZonePicker } from "./zone-picker";
 
 const groups = [
   { name: "You", sections: [
-    { key: "profile", label: "Profile", line: "Your name and the address you sign in with." },
-    { key: "password", label: "Password", line: "What you sign in with." },
-    { key: "notifications", label: "Notifications", line: "Choose the forms that email you when someone answers." },
-    { key: "appearance", label: "Appearance", line: "How the app looks on this device." },
+    { key: "profile", label: "Profile", icon: CircleUserRound, line: "Your name, your picture and the address you sign in with." },
+    { key: "password", label: "Password", icon: KeyRound, line: "What you sign in with." },
+    { key: "notifications", label: "Notifications", icon: Bell, line: "Choose the forms that email you when someone answers." },
+    { key: "appearance", label: "Appearance", icon: SunMoon, line: "How the app looks on this device." },
   ] },
-  { name: "Workspace", sections: [{ key: "general", label: "General", line: "Your company’s name, logo and time zone." }] },
+  { name: "Workspace", sections: [{ key: "general", label: "General", icon: Settings2, line: "Your company’s name, logo and time zone." }] },
 ];
 
 // A name that is typed but not saved. Leaving asks first.
@@ -66,7 +67,7 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
       <nav aria-label="Settings" data-stick=""><div ref={row}>
         {groups.map(group => <div key={group.name} role="group" aria-label={group.name}>
           <p>{group.name}</p>
-          {group.sections.map(section => <Button key={section.key} variant="ghost" asChild><Link prefetch href={`/settings/${section.key}`} aria-current={section === open ? "page" : undefined}>{section.label}</Link></Button>)}
+          {group.sections.map(section => <Button key={section.key} variant="ghost" asChild><Link prefetch href={`/settings/${section.key}`} aria-current={section === open ? "page" : undefined}><section.icon aria-hidden="true" />{section.label}</Link></Button>)}
         </div>)}
       </div></nav>
       <section aria-labelledby="section-heading">
@@ -87,7 +88,9 @@ export function ProfileSettings() {
   const { user, setUser } = useWorkspace();
   return <SettingRows>
     <InlineText id="name" label="Name" help="Shown at the foot of the side panel." value={user.name} maxLength={100} autoComplete="name" onDirty={onDirty}
-      onSave={async name => { setUser(await api<{ name: string }>("/api/me", "PATCH", { name })); }} />
+      onSave={async name => { setUser(await api<Partial<WorkspaceView["user"]>>("/api/me", "PATCH", { name })); }} />
+    <PictureSetting id="picture" label="Picture" help="Shown beside your name in the side panel." photo picture={user.image} empty={<InitialsAvatar id={user.id} name={user.name} />}
+      onSave={async file => { setUser(await api<Partial<WorkspaceView["user"]>>("/api/me", "PATCH", { image: file && await asBase64(file) })); }} />
     <SettingRow id="email" label="Email" help="You sign in with this address, so it can’t be changed here.">{user.email}</SettingRow>
   </SettingRows>;
 }
@@ -196,7 +199,7 @@ export function GeneralSettings() {
   }
   return <SettingRows>
     <InlineText id="company" label="Company name" help="Shown at the top of the side panel." value={workspace.name || "My workspace"} maxLength={80} autoComplete="organization" onDirty={onDirty} onSave={name => save({ name })} />
-    <PictureSetting id="logo" label="Logo" help="Shown beside the company name in this app. A form has its own logo in the form’s settings." picture={workspace.logo} letter={workspace.name || "My workspace"}
+    <PictureSetting id="logo" label="Logo" help="Shown beside the company name in this app. A form has its own logo in the form’s settings." picture={workspace.logo} empty={<span aria-hidden="true">{(workspace.name || "My workspace").trim().slice(0, 1).toUpperCase()}</span>}
       onSave={async file => save({ logo: file && await asBase64(file) })} />
     <SettingRow id="zone" label="Time zone" help="Dates and times in this app, the date filter and the export use it." error={error}>
       <ZonePicker id="zone" label="Time zone" value={workspace.timeZone} empty="Same as each device" busy={busy} describedBy="zone-help" onChange={zone => void changeZone(zone)} />

@@ -15,8 +15,8 @@ Legacy `{title,question:{id,type:"short_text",label,required}}` JSON remains rea
 ### Workspace settings
 
 **Settings** in the side panel has one address per section. *You*: Profile
-(name), Password, Notifications and Appearance. *Workspace*: General (company
-name, logo and time zone). `PATCH /api/me` saves the name, `POST
+(name and picture), Password, Notifications and Appearance. *Workspace*: General (company
+name, logo and time zone). `PATCH /api/me` saves the name or the picture, `POST
 /api/me/password` checks the current password, ends every session and gives
 this device a new one. `PATCH /api/workspace` takes `name`, `logo` (a PNG as
 base64, up to 128 KB; the browser redraws every picture) and `timeZone`, each

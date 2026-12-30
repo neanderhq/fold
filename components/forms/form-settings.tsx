@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { appearances, safeLogo, type FormSchema } from "@/lib/form-schema";
 import { SettingRow, SettingRows } from "@/components/house/setting-row";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { AppearancePicker } from "./appearance-picker";
@@ -26,6 +27,7 @@ export function FormSettings() {
           <SettingRow id="appearance" label="Style" help="Colors and letters of the form people fill in." control="wide"><AppearancePicker value={draft.appearance} disabled={busy === "publish"} onChange={(appearance: typeof appearances[number]) => edit({ appearance })} /></SettingRow>
           <SettingRow id="logo" label="Logo" control="field" help="The web address of a picture, starting with https://. The website that holds it can see who opens the form." error={badLogo ? "Use a picture address that starts with https://" : undefined}>
             <Input id="logo" type="url" inputMode="url" value={draft.logoUrl ?? ""} maxLength={2000} placeholder="https://example.com/logo.png" aria-invalid={badLogo || undefined} aria-describedby="logo-help" onChange={event => edit({ logoUrl: event.target.value.trim() })} />
+            {draft.logoUrl && <Button type="button" variant="ghost" onClick={() => { edit({ logoUrl: "" }); document.getElementById("logo")?.focus(); }}>Remove logo</Button>}
           </SettingRow>
         </SettingRows>
       </section>

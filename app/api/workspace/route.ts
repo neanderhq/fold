@@ -3,9 +3,10 @@ import { isRecord } from "@/lib/form-schema";
 import { getDb } from "@/server/db";
 import { ensureWorkspace, requireOwner } from "@/server/owner";
 import { endpoint, HttpError, json, readJson, requireOrigin } from "@/server/http";
+import { readPicture } from "@/server/pictures";
 import { validTimeZone } from "@/server/response-filters";
 import { workspaces } from "@/server/schema";
-import { publicWorkspace, readLogo } from "@/server/workspace";
+import { publicWorkspace } from "@/server/workspace";
 
 export function GET(request: Request) {
   return endpoint(async () => json(await ensureWorkspace((await requireOwner(request)).id)));
@@ -24,7 +25,7 @@ export function PATCH(request: Request) {
       if (!name || name.length > 80) throw new HttpError(400, "Enter a name of up to 80 characters.");
       change.name = name;
     }
-    if ("logo" in body) change.logo = body.logo === null ? null : readLogo(body.logo);
+    if ("logo" in body) change.logo = body.logo === null ? null : readPicture(body.logo, "logo");
     if ("timeZone" in body) {
       if (body.timeZone !== null && (typeof body.timeZone !== "string" || !validTimeZone(body.timeZone))) throw new HttpError(400, "Choose a time zone from the list.");
       change.timeZone = body.timeZone as string | null;

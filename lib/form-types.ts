@@ -36,7 +36,7 @@ export type ResponseColumn = { id: string; label: string; type: FieldType; optio
 export type ResponsePage = { records: SavedResponse[]; total: number; page: number; pageSize: number; all: number; columns: ResponseColumn[] };
 
 export type WorkspaceView = {
-  user: { id: string; name: string; email: string };
+  user: { id: string; name: string; email: string; image: string | null };
   /** Empty until the owner fills it in. Without a time zone, dates follow each device. */
   workspace: { name: string | null; logo: string | null; timeZone: string | null };
   counts: FormCounts;

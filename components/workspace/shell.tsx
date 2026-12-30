@@ -98,7 +98,7 @@ export function WorkspaceShell({ view, children }: { view: WorkspaceView; childr
         { href: "/archived", label: "Archived forms", icon: Archive, count: counts.archived },
       ] }]}
       manage={[{ href: "/settings/profile", label: "Settings", icon: Settings }]}
-      account={{ page: { href: "/settings/profile", label: "Your settings" }, id: user.id, name: user.name, role: "Owner", email: user.email, signingOut, signOut: () => void signOut() }}
+      account={{ page: { href: "/settings/profile", label: "Your settings" }, id: user.id, name: user.name, role: "Owner", email: user.email, image: user.image ?? undefined, signingOut, signOut: () => void signOut() }}
       current={inForm ? list.href : inSettings ? "/settings/profile" : path}
       crumbs={crumbs}
       headerEnd={inForm ? <FormTabs id={path.split("/")[2]} path={path} place="header" /> : undefined}

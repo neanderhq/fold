@@ -35,6 +35,11 @@ const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUl
     assert.equal(await page.getByRole('textbox', { name: 'Name' }).inputValue(), 'Avery Lane');
     await page.getByRole('button', { name: 'Save name' }).click(); await side.getByText('Avery Lane').first().waitFor();
     await page.reload(); await side.getByText('Avery Lane').first().waitFor();
+    await page.locator('input[type="file"]').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: picture });
+    const face = side.locator('img[src*="/api/me/picture"]'); await face.waitFor(); const photo = await face.getAttribute('src');
+    assert.equal((await owner.request.get(photo)).headers()['content-type'], 'image/jpeg'); await json(await stranger.request.get(photo), 404); await json(await out.request.get(photo), 401);
+    await page.reload(); await face.waitFor(); await page.getByRole('button', { name: 'Replace picture' }).waitFor(); await page.getByRole('button', { name: 'Remove picture' }).click(); await face.waitFor({ state: 'detached' });
+    passed('A picture is saved, private to the owner and removed again');
     passed('A name is changed in place, asked about before leaving, and shown in the side panel');
 
     await nav.getByRole('link', { name: 'General' }).click(); await page.waitForURL('**/settings/general');

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { ImageUp } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { SettingRow } from "./setting-row"
@@ -18,7 +18,10 @@ async function readPicture(file: File, photo: boolean, limit: number): Promise<B
     for (const most of [512, 384, 256, 160]) {
       const scale = Math.min(1, most / Math.max(wide, high)), canvas = document.createElement("canvas")
       canvas.width = Math.max(1, Math.round(wide * scale)); canvas.height = Math.max(1, Math.round(high * scale))
-      canvas.getContext("2d")!.drawImage(image, (width - wide) / 2, (height - high) / 2, wide, high, 0, 0, canvas.width, canvas.height)
+      const ink = canvas.getContext("2d")!
+      // A JPEG has nothing see-through: without this it would turn black.
+      if (photo) { ink.fillStyle = "#fff"; ink.fillRect(0, 0, canvas.width, canvas.height) }
+      ink.drawImage(image, (width - wide) / 2, (height - high) / 2, wide, high, 0, 0, canvas.width, canvas.height)
       const copy = await new Promise<Blob | null>(done => canvas.toBlob(done, photo ? "image/jpeg" : "image/png", .9))
       if (copy && copy.size <= limit) return copy
     }
@@ -26,9 +29,9 @@ async function readPicture(file: File, photo: boolean, limit: number): Promise<B
   } finally { URL.revokeObjectURL(url) }
 }
 
-/** `picture` is the address of the saved one. `letter` stands in its place until there is one. `onSave` gets null to remove it and throws an Error with the words to show. */
-export function PictureSetting({ id, label, help, picture, letter, photo = false, limit = 128 * 1024, onSave }: {
-  id: string; label: string; help: string; picture?: string | null; letter: string; photo?: boolean; limit?: number
+/** `picture` is the address of the saved one. `empty` stands in its place until there is one: the first letter of the company, or the person's avatar. `onSave` gets null to remove it and throws an Error with the words to show. */
+export function PictureSetting({ id, label, help, picture, empty, photo = false, limit = 128 * 1024, onSave }: {
+  id: string; label: string; help: string; picture?: string | null; empty: ReactNode; photo?: boolean; limit?: number
   onSave: (picture: Blob | null) => Promise<void>
 }) {
   const input = useRef<HTMLInputElement>(null), button = useRef<HTMLButtonElement>(null)
@@ -48,7 +51,7 @@ export function PictureSetting({ id, label, help, picture, letter, photo = false
         onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void save(file) }} />
       <div data-picture-setting="">
         <span data-picture={photo ? "photo" : "logo"}>
-          {picture ? <img src={picture} alt={`${label} now`} /> : <span aria-hidden="true">{letter.trim().slice(0, 1).toUpperCase()}</span>}
+          {picture ? <img src={picture} alt={`${label} now`} /> : empty}
         </span>
         <Button ref={button} data-action="secondary" type="button" variant="outline" aria-disabled={busy} aria-describedby={`${id}-help`} onClick={() => { if (!busy) input.current?.click() }}>
           <ImageUp aria-hidden="true" />{picture ? `Replace ${label.toLowerCase()}` : `Upload ${label.toLowerCase()}`}

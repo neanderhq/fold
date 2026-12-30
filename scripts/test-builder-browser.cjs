@@ -431,7 +431,8 @@ async function answerFields(page, schema, prefix = '') {
         await page.goto(origin);
         await page.getByRole('heading', { name: 'Active forms', exact: true }).waitFor();
         if (size.name === 'mobile') await page.getByRole('button', { name: 'Open menu', exact: true }).click();
-        await page.getByRole('button', { name: 'Sign out', exact: true }).locator('visible=true').click();
+        await page.getByRole('button', { name: /^User menu for/ }).locator('visible=true').click();
+        await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
         await page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor();
       }
       for (const context of contexts) await context.close();

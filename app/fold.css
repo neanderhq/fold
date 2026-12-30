@@ -152,12 +152,13 @@ body { overflow-wrap: break-word; }
 
 /* Form settings */
 .fold-settings { display: flex; gap: 32px; }
-.fold-settings > nav { flex: none; width: 176px; }
+.fold-settings > nav { flex: none; width: 200px; }
 .fold-settings > nav > div { position: relative; display: flex; flex-direction: column; gap: 16px; }
-.fold-settings > nav [role="group"] { display: flex; flex-direction: column; gap: 4px; }
-.fold-settings > nav p { padding: 4px 16px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
-.fold-settings > nav a { justify-content: flex-start; }
-.fold-settings > nav a[aria-current="page"] { background: var(--nav-active); }
+.fold-settings > nav [role="group"] { display: flex; flex-direction: column; gap: 2px; }
+.fold-settings > nav p { padding: 4px 12px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+.fold-settings > nav a { height: 36px; justify-content: flex-start; gap: 10px; padding-inline: 12px; color: var(--muted-foreground); }
+.fold-settings > nav a > svg { width: 16px; height: 16px; }
+.fold-settings > nav a[aria-current="page"] { background: var(--nav-active); color: var(--foreground); }
 .fold-settings > section { display: grid; flex: 1; min-width: 0; align-content: start; gap: 12px; }
 .fold-settings > section h2 { font-size: 18px; font-weight: 600; line-height: 28px; letter-spacing: normal; }
 .fold-settings > section h2 + p { color: var(--muted-foreground); font-size: 14px; }
@@ -310,7 +311,7 @@ body { overflow-wrap: break-word; }
   .fold-split { margin: 0 -16px -32px; }
 }
 @media (max-width: 767px) {
-  [data-page-heading] [data-slot="button"], .fold-settings-page [data-slot="input"], .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
+  [data-page-heading] [data-slot="button"], .fold-settings-page :is([data-slot="input"], [data-setting-value] > [data-slot="button"]), .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
   /* One row that stays: saving and publishing are in reach on a long form too. */
   .fold-toolbar { padding-block: 8px; }
   .fold-save-actions { flex: none; gap: 8px; }
