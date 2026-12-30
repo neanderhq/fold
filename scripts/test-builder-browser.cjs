@@ -37,7 +37,7 @@ async function api(page, pathname, method = 'GET', body) {
   }, { pathname, method, body });
 }
 async function chooseDate(page, label, day, nextMonth = false) {
-  await page.getByLabel(label, { exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(`^${label}: `) }).click();
   if (nextMonth) await page.getByRole('button', { name: /next month/i }).click();
   await page.locator(`[data-slot="popover-content"][data-state="open"] [role="gridcell"][data-day="${day}"] button`).click();
 }
@@ -50,18 +50,32 @@ async function authenticate(page, owner, signup) {
     await page.getByRole('button', { name: 'Create an account', exact: true }).click();
     await page.getByLabel('Your name', { exact: true }).fill(`Synthetic owner ${owner.label}`);
   }
-  await page.getByLabel('Email', { exact: true }).fill(owner.email);
+  await page.getByLabel('Email address', { exact: true }).fill(owner.email);
   await page.getByLabel('Password', { exact: true }).fill(owner.password);
   const start = performance.now();
-  await page.getByRole('button', { name: signup ? 'Create your workspace' : 'Log in', exact: true }).click();
-  await page.getByRole('heading', { name: 'My forms', exact: true }).waitFor();
+  await page.getByRole('button', { name: signup ? 'Create account' : 'Sign in', exact: true }).click();
+  await page.getByRole('heading', { name: 'Active forms', exact: true }).waitFor();
   report.timings.push({ operation: signup ? 'signup' : 'login', owner: owner.label, ms: Math.round(performance.now() - start) });
   passed(`${owner.label}: ${signup ? 'signup' : 'login'}`);
+}
+const listed = (page, text) => page.getByRole('columnheader', { name: text, exact: true }).waitFor();
+async function openResponse(page, picture) {
+  await page.getByRole('button', { name: /^=Synthetic/ }).click();
+  const drawer = page.locator('[data-drawer]');
+  await drawer.getByText('Your name', { exact: true }).waitFor();
+  if (picture) await shot(page, picture);
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({ state: 'hidden' });
+}
+const tab = (page, name) => page.getByRole('navigation', { name: 'Form', exact: true }).getByRole('link', { name, exact: true }).locator('visible=true').click();
+async function rowAction(page, title, action) {
+  await page.getByRole('button', { name: `More actions for ${title}`, exact: true }).click();
+  await page.getByRole('menuitem', { name: action, exact: true }).click();
 }
 async function create(page, title) {
   activePage = page;
   const start = performance.now();
-  await page.getByRole('button', { name: 'New form', exact: true }).click();
+  await page.getByRole('button', { name: 'New form', exact: true }).first().click();
   await page.getByRole('button', { name: /^Blank form/ }).click();
   await page.getByLabel('Form title', { exact: true }).waitFor();
   report.timings.push({ operation: 'New form', ms: Math.round(performance.now() - start) });
@@ -72,17 +86,13 @@ async function create(page, title) {
 }
 async function choose(page, label, option) {
   if (typeof page.goto === 'function') activePage = page;
-  if (label.startsWith('Type of block ')) {
-    const settings = page.locator('.fold-question').nth(Number(label.split(' ').at(-1)) - 1).locator('details');
-    if (await settings.getAttribute('open') === null) await settings.locator('summary').click();
-  }
   await page.getByRole('combobox', { name: label, exact: true }).click();
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 async function builderView(page, view) {
   activePage = page;
   if (await page.getByRole('group', { name: 'Builder view', exact: true }).isVisible()) {
-    await page.getByRole('button', { name: view, exact: true }).click();
+    await page.getByRole('group', { name: 'Builder view', exact: true }).getByRole('button', { name: view === 'Edit' ? 'Questions' : view, exact: true }).click();
   }
 }
 async function save(page) {
@@ -92,8 +102,10 @@ async function save(page) {
 async function publish(page) {
   activePage = page;
   await save(page);
-  await page.getByRole('button', { name: /^(Publish|Republish)$/ }).click();
-  await page.getByText('Published. Your link is ready to share.', { exact: true }).waitFor();
+  const again = await page.getByRole('button', { name: 'Publish changes', exact: true }).count();
+  await page.getByRole('button', { name: /^Publish( changes)?$/ }).click();
+  if (again) await page.getByText('Your changes are live.', { exact: true }).waitFor();
+  else await page.getByRole('dialog', { name: 'Share your form', exact: true }).waitFor();
 }
 async function answerFields(page, schema, prefix = '') {
   const blocks = schema.blocks || [schema.question];
@@ -134,8 +146,8 @@ async function answerFields(page, schema, prefix = '') {
       const formId = await create(owner, `Synthetic all-fields ${size.name}`);
       const initialDraft = (await api(owner, `/api/forms/${formId}`)).data.draft;
       const originalQuestionId = (initialDraft.blocks || [initialDraft.question])[0].id;
-      await choose(owner, 'Type of block 1', 'Long text');
-      await choose(owner, 'Type of block 1', 'Short text');
+      await choose(owner, 'Type of question 1', 'Long text');
+      await choose(owner, 'Type of question 1', 'Short text');
       await owner.getByRole('switch', { name: 'Required question', exact: true }).click();
       assert.equal(await owner.getByRole('switch').getAttribute('aria-checked'), 'false');
       await owner.getByRole('switch', { name: 'Required question', exact: true }).click();
@@ -154,9 +166,8 @@ async function answerFields(page, schema, prefix = '') {
       await anonymous.getByRole('heading', { name: 'Thank you!', exact: true }).waitFor();
       activePage = other;
       await other.goto(`${origin}/forms/${secondId}/responses`);
-      await other.getByText('1 response', { exact: true }).waitFor();
-      await other.getByRole('button').filter({ hasText: '=Synthetic' }).click();
-      await other.getByRole('heading', { name: 'Your name', exact: true }).waitFor();
+      await listed(other, '1 response');
+      await openResponse(other);
       passed(`${size.name}: second owner's one-question form collects and displays its own anonymous response`);
       const secondQuestionId = (secondForm.draft.blocks || [secondForm.draft.question])[0].id;
       const secondPublicPath = `/api/public/forms/${secondId}`;
@@ -164,29 +175,28 @@ async function answerFields(page, schema, prefix = '') {
       for (let index = 0; index < 20; index++) assert.equal((await api(anonymous, secondPublicPath, 'POST', { revision, answers: { [secondQuestionId]: `Synthetic pagination ${index}` } })).status, 201);
       activePage = other;
       await other.reload();
-      await other.getByText('21 responses', { exact: true }).waitFor();
-      await other.getByRole('button', { name: 'Next', exact: true }).click();
-      await other.getByText('Page 2', { exact: true }).waitFor();
-      await other.getByRole('button').filter({ hasText: '=Synthetic' }).click();
-      await other.getByRole('heading', { name: 'Your name', exact: true }).waitFor();
-      await other.getByRole('button', { name: 'Previous', exact: true }).click();
-      await other.getByText('Page 1', { exact: true }).waitFor();
+      await listed(other, '21 responses');
+      await other.getByRole('button', { name: 'Next page', exact: true }).click();
+      await other.getByText('21–21 of 21', { exact: true }).waitFor();
+      await openResponse(other);
+      await other.getByRole('button', { name: 'Previous page', exact: true }).click();
+      await other.getByText('1–20 of 21', { exact: true }).waitFor();
       passed(`${size.name}: actual Next/Previous pagination across 21 persisted responses`);
       activePage = owner;
       const types = ['Long text', 'Email', 'Number', 'Date', 'Single choice', 'Multiple choice', 'Dropdown', 'Rating', 'Consent', 'Heading', 'Description'];
       for (const type of types) {
-        await owner.getByRole('button', { name: 'Add block', exact: true }).click();
-        await owner.getByRole('dialog', { name: 'Add a block', exact: true }).getByRole('button', { name: type, exact: true }).click();
+        await owner.getByRole('button', { name: 'Add question', exact: true }).click();
+        await owner.getByRole('dialog', { name: 'Add a question', exact: true }).getByRole('button', { name: type, exact: true }).click();
         const card = owner.locator('.fold-question.is-selected');
         await card.getByLabel(type === 'Heading' || type === 'Description' ? 'Content' : 'Question', { exact: true }).fill(`${type} question`);
         if (['Single choice', 'Multiple choice', 'Dropdown'].includes(type)) { await card.getByLabel('Option 1', { exact: true }).fill(`${type} first`); await card.getByLabel('Option 2', { exact: true }).fill(`${type} second`); }
       }
       await owner.getByLabel('Form description', { exact: true }).fill('Synthetic customer feedback. No real customer data.');
-      await owner.getByRole('tab', { name: 'Settings', exact: true }).click();
-      await owner.getByLabel('Confirmation message', { exact: true }).fill('Thanks, synthetic customer!');
-      await owner.getByLabel('Logo URL (HTTPS)', { exact: true }).fill('https://fold-assets.example.invalid/logo.svg');
+      await tab(owner, 'Settings');
+      await owner.getByRole('textbox', { name: 'Thank-you message', exact: true }).fill('Thanks, synthetic customer!');
+      await owner.locator('#logo').fill('https://fold-assets.example.invalid/logo.svg');
       await save(owner);
-      await owner.getByRole('tab', { name: /^Questions/ }).click();
+      await tab(owner, 'Edit');
       let form = (await api(owner, `/api/forms/${formId}`)).data;
       assert.equal(form.draft.blocks.length, 12);
       assert.equal(form.draft.blocks[0].id, originalQuestionId);
@@ -203,15 +213,20 @@ async function answerFields(page, schema, prefix = '') {
       const choiceCard = owner.locator('.fold-question-settings');
       await choiceCard.getByLabel('Option 1', { exact: true }).fill('Only option');
       await choiceCard.getByLabel('Option 2', { exact: true }).fill('');
+      const unfinishedCard = owner.locator('[data-block-id]').nth(5);
+      await unfinishedCard.locator('.fold-issue').waitFor();
+      await save(owner);
+      await owner.getByRole('button', { name: '1 thing to finish', exact: true }).waitFor();
       await builderView(owner, 'Preview');
-      await owner.getByRole('button', { name: 'Desktop', exact: true }).click();
-      await owner.getByRole('region', { name: 'Draft preview', exact: true }).getByText('Option is required (maximum 200 characters).', { exact: true }).waitFor();
+      await owner.getByRole('region', { name: 'Draft preview', exact: true }).getByText('Shows your last complete version.', { exact: true }).waitFor();
       await builderView(owner, 'Edit');
-      await owner.getByRole('button', { name: 'Save draft', exact: true }).click();
-      await owner.getByText('Option is required (maximum 200 characters).', { exact: true }).first().waitFor();
-      owner.once('dialog', dialog => dialog.accept());
-      await owner.reload(); await owner.getByLabel('Form title', { exact: true }).waitFor();
-      passed(`${size.name}: invalid choice draft shows preview/save validation without rendering crash`);
+      await owner.reload(); await unfinishedCard.locator('.fold-issue').waitFor();
+      await owner.locator('.fold-question-row').nth(5).click();
+      assert.equal(await choiceCard.getByLabel('Option 1', { exact: true }).inputValue(), 'Only option');
+      for (const [index, option] of form.draft.blocks[5].options.entries()) await choiceCard.getByLabel(`Option ${index + 1}`, { exact: true }).fill(option);
+      await save(owner);
+      assert.deepEqual((await api(owner, `/api/forms/${formId}`)).data.draft, form.draft);
+      passed(`${size.name}: an unfinished choice is saved, marked at its question and never empties the preview`);
       for (const mode of ['Desktop', 'Mobile']) {
         activePage = owner;
         await owner.getByLabel('Form title', { exact: true }).fill(`Draft preview ${size.name} ${mode}`);
@@ -221,7 +236,7 @@ async function answerFields(page, schema, prefix = '') {
         await previewRegion.getByRole('heading', { name: `Draft preview ${size.name} ${mode}`, exact: true }).waitFor();
         for (const device of ['Desktop', 'Mobile']) assert.equal(await previewRegion.getByRole('button', { name: device, exact: true }).isVisible(), true);
         await answerFields(owner, form.draft, 'preview-');
-        for (const name of ['Save draft', 'Publish', 'Desktop', 'Mobile']) {
+        for (const name of ['Share', 'Publish', 'Desktop', 'Mobile']) {
           const bounds = await owner.getByRole('button', { name, exact: true }).boundingBox();
           assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= size.width && bounds.y + bounds.height <= size.height, `${size.name}: ${name} remains in the scrolled viewport`);
         }
@@ -245,7 +260,7 @@ async function answerFields(page, schema, prefix = '') {
         await owner.reload(); await owner.getByLabel('Form title', { exact: true }).waitFor();
       }
       await publish(owner);
-      assert.ok((await owner.getByLabel('Iframe embed', { exact: true }).inputValue()).includes(`/f/${formId}`));
+      assert.ok((await owner.getByLabel('Show it inside a web page', { exact: true }).inputValue()).includes(`/f/${formId}`));
       passed(`${size.name}: published link and embed code`);
       activePage = anonymous;
       await anonymous.goto(`${origin}/f/${formId}`);
@@ -261,32 +276,29 @@ async function answerFields(page, schema, prefix = '') {
       await shot(anonymous, `${size.name}-public-confirmation`);
       activePage = owner;
       await owner.goto(`${origin}/forms/${formId}/responses`);
-      await owner.getByText('1 response', { exact: true }).waitFor();
-      await owner.getByRole('button').filter({ hasText: '=Synthetic' }).click();
-      await owner.getByRole('heading', { name: 'Your name', exact: true }).waitFor();
-      await shot(owner, `${size.name}-response-detail`);
+      await listed(owner, '1 response');
+      await openResponse(owner, `${size.name}-response-detail`);
       const original = (await api(owner, `/api/forms/${formId}/responses?page=1`)).data.records[0];
-      await owner.getByLabel('Search responses', { exact: true }).fill('Fictional detailed');
-      await owner.getByRole('button', { name: 'Apply filters', exact: true }).click();
-      await owner.getByText('1 response', { exact: true }).waitFor();
+      await owner.getByLabel('Search answers', { exact: true }).fill('Fictional detailed');
+      await listed(owner, '1 of 1 response');
       const nextMonth = new Date();
       nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1, 1);
-      await chooseDate(owner, 'From (UTC)', nextMonth.toISOString().slice(0, 10), true);
-      await owner.getByRole('button', { name: 'Apply filters', exact: true }).click();
-      await owner.getByRole('heading', { name: 'No matching responses', exact: true }).waitFor();
-      await owner.getByRole('button', { name: 'Clear filters', exact: true }).waitFor();
+      await choose(owner, 'Time', 'Choose dates');
+      await chooseDate(owner, 'From', nextMonth.toISOString().slice(0, 10), true);
+      await owner.getByText('No matching responses', { exact: true }).waitFor();
       await shot(owner, `${size.name}-filtered-empty`);
       await owner.getByRole('button', { name: 'Clear filters', exact: true }).click();
-      assert.equal(await owner.getByLabel('Search responses', { exact: true }).inputValue(), '');
-      assert.equal(await owner.getByLabel('From (UTC)', { exact: true }).innerText(), 'Any date');
-      await owner.getByText('1 response', { exact: true }).waitFor();
+      assert.equal(await owner.getByLabel('Search answers', { exact: true }).inputValue(), '');
+      assert.equal(await owner.getByRole('button', { name: /^From: / }).count(), 0);
+      await listed(owner, '1 response');
       const downloadPromise = owner.waitForEvent('download');
       await owner.getByRole('button', { name: 'Export CSV', exact: true }).click();
+      await owner.getByRole('dialog', { name: 'Export responses', exact: true }).getByRole('button', { name: 'Export 1', exact: true }).click();
       const download = await downloadPromise;
       const csvPath = path.join(output, `${size.name}-responses.csv`);
       await download.saveAs(csvPath);
       assert.ok(fs.readFileSync(csvPath, 'utf8').includes("'=Synthetic"));
-      assert.ok(fs.readFileSync(csvPath, 'utf8').split('\r\n')[0].includes(`"Your name [${originalQuestionId}]"`));
+      assert.ok(fs.readFileSync(csvPath, 'utf8').split('\r\n')[0].includes('"Your name"'));
       passed(`${size.name}: search, date filters and spreadsheet-safe CSV download`);
       if (size.name === 'desktop') {
         const fixtureForm = await api(owner, '/api/forms', 'POST', {});
@@ -318,26 +330,22 @@ async function answerFields(page, schema, prefix = '') {
           await fixtureDb.end();
         }
         await owner.goto(`${origin}/forms/${fixtureId}/responses`);
-        await owner.getByLabel('Search responses', {exact: true}).fill('Batch export selection');
-        await chooseDate(owner, 'From (UTC)', today);
-        await chooseDate(owner, 'To (UTC)', today);
-        await owner.getByRole('button', {name: 'Apply filters', exact: true}).click();
-        await owner.getByText('110 responses of 112 total', {exact: true}).waitFor();
-        await owner.getByRole('checkbox', {name: 'Readable CSV headings'}).check();
-        const exported = [];
-        for (const part of [1, 2, 3]) {
-          const [file] = await Promise.all([
-            owner.waitForEvent('download'),
-            owner.getByRole('button', {name: part === 1 ? 'Export CSV' : 'Download next CSV', exact: true}).click(),
-          ]);
-          assert.equal(file.suggestedFilename(), `fold-${fixtureId}-part-${part}.csv`);
-          const csvPart = fs.readFileSync(await file.path(), 'utf8');
-          assert.ok(csvPart.split('\r\n')[0].includes('"Broad export field 0"'));
-          exported.push(...Array.from(csvPart.matchAll(/^"([0-9a-f-]{36})",/gm), match => match[1]));
-        }
+        await owner.getByLabel('Search answers', {exact: true}).fill('Batch export selection');
+        await choose(owner, 'Time', 'Choose dates');
+        await chooseDate(owner, 'From', today);
+        await chooseDate(owner, 'To', today);
+        await listed(owner, '110 of 112 responses');
+        await owner.getByRole('button', {name: 'Export CSV', exact: true}).click();
+        const [file] = await Promise.all([
+          owner.waitForEvent('download'),
+          owner.getByRole('dialog', {name: 'Export responses', exact: true}).getByRole('button', {name: 'Export 110', exact: true}).click(),
+        ]);
+        assert.equal(file.suggestedFilename(), 'Untitled form responses.csv');
+        const whole = fs.readFileSync(await file.path(), 'utf8');
+        assert.equal(whole.split('"Broad export field 0"').length, 2, 'The joined file has one line of headings');
+        const exported = Array.from(whole.matchAll(/^"([0-9a-f-]{36})",/gm), match => match[1]);
         assert.deepEqual(exported.sort(), expected);
-        await owner.getByRole('button', {name: 'Export CSV', exact: true}).waitFor();
-        passed('desktop: a large filtered response set keeps readable headings across CSV parts');
+        passed('desktop: a large filtered response set arrives as one file with one line of headings');
       }
       for (const [page, foreignId] of [[owner, secondId], [other, formId]]) {
         activePage = page;
@@ -345,45 +353,50 @@ async function answerFields(page, schema, prefix = '') {
         assert.equal((await api(page, `/api/forms/${foreignId}/export`)).status, 404);
         expectedNotFoundUrls.add(`${origin}/forms/${foreignId}`);
         await page.goto(`${origin}/forms/${foreignId}`);
-        await page.getByRole('heading', { name: '404', exact: true }).waitFor();
+        await page.getByRole('heading', { name: 'This page doesn’t exist', exact: true }).waitFor();
       }
       passed(`${size.name}: bidirectional owner page/API isolation`);
       activePage = owner;
       await owner.goto(`${origin}/forms/${formId}`); await owner.getByLabel('Form title', { exact: true }).waitFor();
       await owner.locator('#question').fill('Changed name label');
-      await owner.getByRole('button', { name: 'Move block 1 down', exact: true }).click();
-      await owner.getByRole('button', { name: 'Delete block 2', exact: true }).click();
+      await owner.getByRole('button', { name: 'Move question 1 down', exact: true }).click();
+      await owner.getByRole('button', { name: 'Delete question 2', exact: true }).click();
       await save(owner);
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`)).data.blocks[0].label, 'Your name');
       await publish(owner);
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`)).data.blocks[0].type, 'long_text');
       assert.deepEqual((await api(owner, `/api/forms/${formId}/responses/${original.id}`)).data, original);
       passed(`${size.name}: reorder/delete/republish preserves original labels and answers`);
-      await owner.goto(origin); await owner.getByRole('heading', { name: 'My forms', exact: true }).waitFor();
-      let card = owner.locator('[data-slot="card"]').filter({ has: owner.getByRole('heading', { name: `Synthetic all-fields ${size.name}`, exact: true }) });
-      await card.getByRole('link', { name: '1 response', exact: true }).waitFor();
-      await card.getByRole('button', { name: 'Rename', exact: true }).click();
-      await owner.getByLabel('Form name', { exact: true }).fill(`Renamed synthetic ${size.name}`);
-      await owner.getByRole('button', { name: 'Save name', exact: true }).click();
-      await owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }).waitFor();
-      card = owner.locator('[data-slot="card"]').filter({ has: owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }) });
-      await card.getByRole('button', { name: 'Duplicate', exact: true }).click();
-      await owner.getByRole('heading', { name: `Renamed synthetic ${size.name} (copy)`, exact: true }).waitFor();
+      await owner.goto(origin); await owner.getByRole('heading', { name: 'Active forms', exact: true }).waitFor();
+      const name = `Synthetic all-fields ${size.name}`, renamed = `Renamed synthetic ${size.name}`, inList = title => owner.getByRole('link', { name: title, exact: true });
+      await owner.getByRole('link', { name: `1 response to ${name}`, exact: true }).waitFor();
+      await rowAction(owner, name, 'Rename');
+      const renaming = owner.getByRole('dialog');
+      await renaming.getByRole('textbox').fill(renamed);
+      await renaming.getByRole('textbox').press('Enter');
+      await inList(renamed).waitFor();
+      await rowAction(owner, renamed, 'Duplicate');
+      await inList(`${renamed} (copy)`).waitFor();
       const forms = (await api(owner, '/api/forms')).data;
       const copy = forms.records.find(item => item.title === `Renamed synthetic ${size.name} (copy)`);
       assert.equal(copy.responseCount, 0); assert.equal(copy.isPublished, false);
       passed(`${size.name}: dashboard rename, duplicate and real response counts`);
       await shot(owner, `${size.name}-dashboard`);
-      await card.getByRole('button', { name: 'Archive', exact: true }).click();
-      await owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }).waitFor({ state: 'hidden' });
+      await rowAction(owner, renamed, 'Archive');
+      const closing = owner.getByRole('alertdialog');
+      await closing.getByText('This form is live.', { exact: false }).waitFor();
+      assert.equal((await api(anonymous, `/api/public/forms/${formId}`)).status, 200, 'A live link stays open until the owner agrees');
+      await closing.getByRole('button', { name: 'Archive', exact: true }).click();
+      await inList(renamed).waitFor({ state: 'hidden' });
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`, 'POST', { answers: {} })).status, 404);
       activePage = owner;
-      await owner.getByRole('tab', { name: 'Archived forms', exact: true }).click();
-      await owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }).waitFor();
+      await owner.goto(`${origin}/archived`);
+      await inList(renamed).waitFor();
       await shot(owner, `${size.name}-archived`);
-      await owner.getByRole('button', { name: 'Restore', exact: true }).click();
-      await owner.getByRole('tab', { name: 'Active forms', exact: true }).click();
-      await owner.getByRole('heading', { name: `Renamed synthetic ${size.name}`, exact: true }).waitFor();
+      await rowAction(owner, renamed, 'Restore');
+      await owner.getByText('Restored as a draft.', { exact: false }).waitFor();
+      await owner.goto(origin);
+      await inList(renamed).waitFor();
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`)).status, 404);
       assert.deepEqual((await api(owner, `/api/forms/${formId}/responses/${original.id}`)).data, original);
       passed(`${size.name}: archive blocks direct submissions, restore keeps history and stays private`);
@@ -404,15 +417,16 @@ async function answerFields(page, schema, prefix = '') {
       activePage = owner;
       passed(`${size.name}: real cross-origin iframe renders and stores anonymous submission`);
       await owner.getByRole('button', { name: 'Unpublish form', exact: true }).click();
-      await owner.getByText('Unpublished. New responses are now blocked.', { exact: true }).waitFor();
+      await owner.getByRole('alertdialog').getByRole('button', { name: 'Unpublish', exact: true }).click();
+      await owner.getByText('The form is closed.', { exact: false }).waitFor();
       assert.equal((await api(anonymous, `/api/public/forms/${formId}`, 'POST', { answers: {} })).status, 404);
       passed(`${size.name}: unpublish rejects direct anonymous submissions`);
       for (const page of [owner, other]) {
         activePage = page;
         await page.goto(origin);
-        await page.getByRole('heading', { name: 'My forms', exact: true }).waitFor();
-        await page.getByRole('button', { name: /\bAccount menu\b/ }).click();
-        await page.getByRole('menuitem', { name: 'Sign out', exact: true }).click();
+        await page.getByRole('heading', { name: 'Active forms', exact: true }).waitFor();
+        if (size.name === 'mobile') await page.getByRole('button', { name: 'Open menu', exact: true }).click();
+        await page.getByRole('button', { name: 'Sign out', exact: true }).locator('visible=true').click();
         await page.getByRole('heading', { name: 'Welcome back', exact: true }).waitFor();
       }
       for (const context of contexts) await context.close();

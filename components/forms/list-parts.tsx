@@ -18,11 +18,11 @@ export function Pager({ page, pageSize, total, noun, onChange }: { page: number;
   </nav>;
 }
 
-export function EmptyList({ filtered, icon, title, children, action }: { filtered: boolean; icon: ReactNode; title: string; children: ReactNode; action?: ReactNode }) {
+export function EmptyList({ filtered, icon, title, children, action, level = 2 }: { level?: 1 | 2; filtered: boolean; icon: ReactNode; title: string; children: ReactNode; action?: ReactNode }) {
   return <Empty data-empty-state={filtered ? "filtered" : "initial"}>
     <EmptyHeader>
       <EmptyMedia aria-hidden="true">{filtered ? <SearchX /> : icon}</EmptyMedia>
-      <EmptyTitle data-empty-title="">{title}</EmptyTitle>
+      <EmptyTitle role="heading" aria-level={level} data-empty-title="">{title}</EmptyTitle>
       <EmptyDescription data-empty-description="">{children}</EmptyDescription>
     </EmptyHeader>
     {action && <EmptyContent>{action}</EmptyContent>}
