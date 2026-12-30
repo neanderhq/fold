@@ -13,7 +13,7 @@ same workflow. The source is available under MIT. Neander provides the hosted ru
 
 - Neander-managed email/password sign-in and one private workspace per owner.
 - Short/long text, email, number, date, single/multiple choice, dropdown, rating
-  and consent questions, plus heading/description blocks and draft previews.
+  and consent questions, plus headings and texts between questions, and draft previews.
 - Keyboard-accessible star ratings, choice tiles and inline validation with an
   error summary. Preview and public forms use the same controls and answer rules.
 - Multi-page forms with explicit Next and Back controls. Answers stay in place
@@ -21,13 +21,16 @@ same workflow. The source is available under MIT. Neander provides the hosted ru
 - Conditional follow-up questions based on an earlier choice on the same page.
 - Blank forms or ready-to-edit feedback, workshop and enquiry starters. Each
   starter creates a private draft with fresh question IDs and no responses.
-- Automatic draft saving, explicit publish/republish, unpublish, duplicate, rename,
-  archive and restore. Edit labels and choices directly; keep advanced question
-  settings out of the way. Add, duplicate and drag blocks, or use arrow buttons.
+- Drafts save by themselves, also while a question is unfinished. Text survives
+  Back, a reload, a lost connection and an ended session, and a second window
+  never overwrites the first without asking.
+- Publish, publish changes, unpublish, duplicate, rename, archive, restore and
+  delete. Closing a live link or deleting responses asks first.
+- A side panel with active and archived forms, both as tables with search.
 - Classic, Paper and Meadow appearance presets, reflected in the preview and
   saved with the published form. Classic uses the stock neutral theme. Paper uses Georgia headings; the others use the system font.
-- Public forms and iframe embeds; private response lists/details, filtering,
-  pagination and CSV export. Ratings and choices have summaries over all filtered
+- Public forms and iframe embeds; responses as a private table with a drawer
+  for each one, search, filters, column choice, deletion and CSV export. Ratings and choices have summaries over all filtered
   responses, with historical question versions kept separate. Responses retain
   the schema used at submission.
 - PostgreSQL migrations, fictional sample forms/responses and isolated tests.
@@ -38,9 +41,9 @@ remaining responses. Keep the same date and search filters across batches.
 - Password recovery and opt-in response alerts through Neander-managed email.
   Opting out stops new alerts and asks Neander to cancel alerts still queued.
   If Neander already claimed an alert or cannot confirm cancellation, the activity
-  keeps the last known status. Check send status to reconcile it.
-  Google Sheets sync is paused pending managed Sheets authorization. Existing
-  mappings and history remain visible, and CSV export still works.
+  keeps the last known status. **Check again** reconciles it.
+  Google Sheets sync is hidden pending managed Sheets authorization. Stored
+  connections and history are kept, and CSV export still works.
 
 Neander Form Builder's current scope is a single-owner workspace with public respondents. Shared
 team workspaces, uploads, payments and branching between pages are outside it.

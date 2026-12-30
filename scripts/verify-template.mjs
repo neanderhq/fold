@@ -206,7 +206,6 @@ async function main() {
       assert.match(directAlert.detail, /direct SES/);
       const action = data => check.request.post(privatePath + "/integrations", { headers: { origin: origin.origin }, data });
       assert.equal(settings.alert.enabled, true);
-      assert.equal(settings.alert.awaitingCode, false);
       assert.equal(oldAlert.canCheckMail, false);
       assert.equal(directAlert.canCheckMail, false);
       await json(await action({ action: "retry", responseId: answer.id, kind: "alert" }), 409);

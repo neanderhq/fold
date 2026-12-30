@@ -75,10 +75,17 @@ under the original key without re-submitting the alert.
 `scripts/test-editor-browser.cjs` runs against the actual local built app and an
 explicitly disposable database. It checks autosave/reload, spaces while typing,
 new edits during a pending successful save, an HTTP 503 save/retry fixture,
-unsaved-navigation confirmation, question picker/duplication/real dragging,
+edits kept across tabs, question picker/duplication/real dragging,
 explicit publication and desktop/tablet/mobile layouts. It creates and removes
 only its fictional owner. The existing all-field, ownership, iframe, historical
 response, filtering/export and mobile suites still run through production checks.
+
+`scripts/test-work-is-kept-browser.cjs` covers what must never lose text: an
+unfinished question, Back, a reload, a lost connection, two windows, an ended
+session, a deleted question, and a public form that changes while it is answered.
+`scripts/test-response-navigation-browser.cjs` covers the responses table: its
+drawer over the pages, search, filters, days in the reader's time zone, deletion
+and the link from an email after signing in.
 
 ## Form quality and summaries
 

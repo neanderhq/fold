@@ -128,7 +128,7 @@ async function main() {
     await nights.getByLabel("Smallest number", { exact: true }).fill("1");
     assert.equal(await nights.getByLabel("Largest number", { exact: true }).inputValue(), "");
     await limits.press("Enter");
-    await limits.getByText("Minimum 1", { exact: true }).waitFor();
+    await limits.getByText("from 1", { exact: true }).waitFor();
     await add("Number");
     await blocks.nth(4).getByLabel("Question", { exact: true }).fill("Adjustment");
 

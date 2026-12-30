@@ -54,7 +54,7 @@ test("page breaks preserve block IDs and whole-form validation", () => {
   const firstPageAnswers = { [name.id]: "Alex" };
   assert.deepEqual(answerErrors(firstPageAnswers, form, pagesOf(form)[0]), {});
   assert.throws(() => parseAnswers(firstPageAnswers, form));
-  assert.throws(() => parseSchema({ ...form, blocks: [{ ...name, startsPage: true }, email] }), /after the first/);
+  assert.throws(() => parseSchema({ ...form, blocks: [{ ...name, startsPage: true }, email] }), /second question or later/);
   assert.throws(() => parseSchema({ ...form, blocks: [name, { ...email, startsPage: "true" }] }), /Start a new page/);
   assert.deepEqual(parseAnswers({ ...firstPageAnswers, [email.id]: "alex@example.invalid" }, form), {
     ...firstPageAnswers, [email.id]: "alex@example.invalid",
