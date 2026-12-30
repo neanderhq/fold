@@ -79,7 +79,7 @@ function parseBlock(raw: unknown, index: number): FormBlock {
   if (typeof raw.label !== "string" || !raw.label.trim()) throw new InputError(content ? "Write some text here, or delete it." : "Write the question, or delete it.");
   const block: FormBlock = { id: raw.id, type, label: text(raw.label, "Question", 2000), required: raw.required };
   if (raw.startsPage !== undefined) {
-    if (raw.startsPage !== true || index === 0) throw new InputError("Start a new page before a block after the first.");
+    if (raw.startsPage !== true || index === 0) throw new InputError("Start a new page at the second question or later.");
     block.startsPage = true;
   }
   if (raw.followUp !== undefined) {
@@ -92,7 +92,7 @@ function parseBlock(raw: unknown, index: number): FormBlock {
       equals: text(raw.followUp.equals, "Matching answer", 200),
     };
   }
-  if (content && block.required) throw new InputError("Content blocks cannot require answers.");
+  if (content && block.required) throw new InputError("Headings and texts cannot require answers.");
   if (raw.description !== undefined) block.description = text(raw.description, "Help text", 2000, false);
   if (isChoice(block.type)) {
     if (!Array.isArray(raw.options) || raw.options.length < 2 || raw.options.length > 50) throw new InputError("Give this question 2 to 50 options.");
@@ -129,7 +129,7 @@ export function parseSchema(value: unknown, questionId?: string): FormSchema {
   if (value.question && value.blocks) throw new InputError("Supply blocks or a legacy question, not both.");
   const legacy = value.blocks === undefined;
   const source = legacy ? [value.question] : value.blocks;
-  if (!Array.isArray(source) || source.length < 1 || source.length > 50) throw new InputError("Use between 1 and 50 blocks.");
+  if (!Array.isArray(source) || source.length < 1 || source.length > 50) throw new InputError("Use between 1 and 50 questions.");
   const seen = new Set<string>();
   const blocks = source.map((raw, index): FormBlock => {
     const block = parseBlock(raw, index);

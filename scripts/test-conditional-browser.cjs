@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdirSync, readFileSync } = require("node:fs");
+const { mkdirSync } = require("node:fs");
 const { join } = require("node:path");
 const { Client } = require("pg");
 const { chromium } = require("playwright");
@@ -49,11 +49,12 @@ async function main() {
     const editor = await owner.newPage();
     editor.setDefaultTimeout(12000);
     await editor.goto(`/forms/${id}`);
-    await editor.getByRole("button", { name: "Settings for block 2", exact: true }).click();
-    await editor.locator(`[data-block-id="${followUp.id}"] summary`).filter({ hasText: /^Visibility/ }).press("Enter");
-    const when = editor.getByLabel("Show this question when");
-    await when.selectOption(controller.id);
-    await editor.getByLabel("Answer is", { exact: true }).selectOption("Yes");
+    await editor.getByRole("button", { name: "Settings for question 2", exact: true }).click();
+    const rule = editor.locator(`[data-block-id="${followUp.id}"]`).getByRole("button", { name: /^When to show it/ });
+    const choose = async (label, option) => { await editor.getByRole("combobox", { name: label, exact: true }).click(); await editor.getByRole("option", { name: option, exact: true }).click(); };
+    await rule.press("Enter");
+    await choose("Show this question", "Depending on “Need dietary accommodations?”");
+    await choose("When the answer is", "Yes");
     await editor.getByRole("status", { name: "Draft save status", exact: true }).getByText("All changes saved", { exact: true }).waitFor();
     await capture(editor, "editor");
     await editor.reload();
@@ -62,8 +63,8 @@ async function main() {
     await preview.getByLabel("Dietary details").waitFor();
     assert.equal((await json(await owner.request.get(path))).draft.blocks[1].followUp.controllerId, controller.id);
     assert.equal((await json(await reader.request.get(publicPath))).blocks[1].followUp, undefined);
-    await editor.getByRole("button", { name: "Republish" }).click();
-    await editor.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
+    await editor.getByRole("button", { name: "Publish changes" }).click();
+    await editor.getByText("Your changes are live.", { exact: true }).waitFor();
     const saved = (await json(await owner.request.get(path))).draft;
     assert.equal((await other.request.patch(path, { data: saved })).status(), 404);
     assert.equal((await other.request.post(`${path}/publish`, { data: {} })).status(), 404);
@@ -107,40 +108,21 @@ async function main() {
     assert.equal((await reader.request.post(publicPath, { data: { revision: currentRevision, answers: { [controller.id]: "No", [followUp.id]: "Hidden" } } })).status(), 400);
     assert.equal((await json(await owner.request.get(`${path}/responses`))).length, 3);
 
-    const responses = await owner.newPage();
-    responses.setDefaultTimeout(12000);
-    await responses.goto(`/forms/${id}/responses`);
-    const includeStatus = responses.getByRole("checkbox", { name: "Include answer status" });
-    await includeStatus.waitFor();
-    assert.equal(await includeStatus.isChecked(), false);
-    const exportButton = responses.getByRole("button", { name: "Export CSV", exact: true });
-    const guideId = await exportButton.getAttribute("aria-describedby");
-    assert.ok(guideId);
-    const exportGuide = responses.locator(`[id=${JSON.stringify(guideId)}]`);
-    await exportGuide.waitFor();
-    const description = (await exportGuide.innerText()).replace(/\s+/g, " ");
-    assert.match(description, /Renamed questions can appear in multiple CSV columns\./,
-      "Export CSV explains why a renamed question can have multiple columns");
-    assert.match(description, /With the default headings, matching IDs in brackets identify the same question\./,
-      "Export CSV explains how matching bracketed IDs link columns for the same question");
-    await includeStatus.check();
-    const [download] = await Promise.all([
-      responses.waitForEvent("download"),
-      exportButton.click(),
-    ]);
-    const csv = readFileSync(await download.path(), "utf8");
+    const csv = await (await owner.request.get(`${path}/export?answerStatus=1`)).text();
     assert.ok(csv.includes(`"Dietary details [${followUp.id}] status"`));
     assert.ok(csv.includes('"No","Answered","","Hidden"'));
     assert.ok(csv.includes('"No","Answered","Earlier instructions","Answered"'));
-    await responses.close();
 
-    await editor.getByRole("button", { name: "Settings for block 2", exact: true }).click();
-    await editor.getByRole("button", { name: "Move block 2 up", exact: true }).click();
-    await editor.getByText("Fix the follow-up on", { exact: false }).first().waitFor();
-    assert.ok(await editor.getByRole("button", { name: "Republish" }).isDisabled());
-    await editor.locator(`[data-block-id="${followUp.id}"] summary`).filter({ hasText: /^Visibility/ }).press("Enter");
-    await editor.getByText("Choose an earlier unconditional choice on this page", { exact: false }).waitFor();
-    await editor.getByLabel("Show this question when").selectOption("");
+    await editor.getByRole("button", { name: "Settings for question 2", exact: true }).click();
+    await editor.getByRole("button", { name: "Move question 2 up", exact: true }).click();
+    await editor.getByText("1 thing to finish", { exact: true }).waitFor();
+    // Unfinished work is saved, and publishing leads to it instead of going live.
+    await editor.getByRole("status", { name: "Draft save status", exact: true }).getByText("All changes saved", { exact: true }).waitFor();
+    assert.equal((await json(await owner.request.get(path))).unfinished.blocks[0].id, followUp.id);
+    await editor.getByRole("button", { name: "Publish changes" }).click();
+    assert.equal((await json(await reader.request.get(publicPath))).blocks[0].id, controller.id);
+    if (await rule.getAttribute("aria-expanded") !== "true") await rule.press("Enter");
+    await choose("Show this question", "Always");
     await editor.getByRole("status", { name: "Draft save status", exact: true }).getByText("All changes saved", { exact: true }).waitFor();
     assert.equal((await json(await owner.request.get(path))).draft.blocks[0].followUp, undefined);
     console.log("FOLD_CONDITIONAL_PASSED: draft/publish, roles, 375px keyboard branches, hidden values, validation, repair and preserved history");

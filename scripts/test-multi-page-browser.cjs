@@ -21,6 +21,7 @@ async function json(response, status = 200) {
 
 async function publish(page, label) {
   await page.getByRole('button', { name: label, exact: true }).click();
+  if (label !== 'Publish') return page.getByText('Your changes are live.', { exact: true }).waitFor();
   const dialog = page.getByRole('dialog', { name: 'Share your form', exact: true });
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
 }
@@ -53,12 +54,12 @@ async function main() {
     const [nameBlock, emailBlock, workshopBlock, consentBlock] = (await json(await owner.request.get(formPath))).draft.blocks;
 
     await publish(editor, 'Publish');
-    await editor.getByRole('button', { name: 'Settings for block 3', exact: true }).click();
+    await editor.getByRole('button', { name: 'Settings for question 3', exact: true }).click();
     const boundary = editor.getByRole('switch', { name: 'Start a new page here', exact: true });
     await boundary.click();
     await editor.getByRole('status', { name: 'Draft save status', exact: true }).getByText('All changes saved', { exact: true }).waitFor();
     await editor.reload();
-    await editor.getByRole('button', { name: 'Settings for block 3', exact: true }).click();
+    await editor.getByRole('button', { name: 'Settings for question 3', exact: true }).click();
     assert.equal(await boundary.getAttribute('data-state'), 'checked');
     assert.equal((await json(await owner.request.get(formPath))).draft.blocks[2].startsPage, true);
     assert.equal((await json(await visitor.request.get(publicPath))).blocks[2].startsPage, undefined);
@@ -76,7 +77,7 @@ async function main() {
     assert.equal((await json(await owner.request.get(`${formPath}/responses?page=1`))).total, 0);
     await preview.getByRole('button', { name: 'Back to form', exact: true }).click();
     await capture(editor, 'editor');
-    await publish(editor, 'Republish');
+    await publish(editor, 'Publish changes');
 
     const page = await visitor.newPage();
     page.setDefaultTimeout(12000);

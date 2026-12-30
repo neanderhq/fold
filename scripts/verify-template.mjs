@@ -265,7 +265,7 @@ async function main() {
     await run(process.execPath, ["scripts/test-foundation.mjs", `--origin=${origin.origin}`], { env });
     await verifyBuilder(databaseUrl);
     await run(process.execPath, ["scripts/test-sheets.mjs"], { env });
-    for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional"]) {
+    for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional", "work-is-kept"]) {
       await run(process.execPath, [`scripts/test-${suite}-browser.cjs`], { env });
     }
     const mailEnv = { ...env, FOLD_MAIL_RESTART_FILE: join(directory, "mail-restart.json") };

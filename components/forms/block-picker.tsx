@@ -23,7 +23,7 @@ export function BlockPicker({ open, onOpenChange, onSelect }: {
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent className="fold-block-picker">
-      <DialogHeader><DialogTitle>Add a block</DialogTitle><DialogDescription>Choose a question, or add context with a heading or description.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>Add a question</DialogTitle><DialogDescription>Choose the kind of answer, or add a heading or a text between questions.</DialogDescription></DialogHeader>
       {groups.map(group => <section key={group.name}>
         <h3 className="fold-picker-heading">{group.name}</h3>
         <div className="fold-picker-grid">{group.types.map(type => {

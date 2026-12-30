@@ -18,7 +18,7 @@ export function sameDraft(left: FormSchema | null, right: FormSchema | null) {
 /** What the editor opens: the last thing that was typed, finished or not. */
 export const workingDraft = (form: SavedForm) => form.unfinished ?? form.draft;
 
-export type SaveProblem = { kind: "offline" | "session" | "other"; message: string };
+export type SaveProblem = { kind: "offline" | "session" | "other"; message: string; again: boolean };
 
 // A copy on this device, from the first keystroke until the server has it. It outlives Back, a reload and a lost connection.
 type Backup = { base: string; draft: FormSchema };
@@ -65,6 +65,8 @@ export function useFormDraft(id: string, ownerId: string, onSaved: (form: SavedF
   function updateDraft(next: FormSchema) {
     latest.current = next;
     setDraft(next);
+    // What the server refused may be fixed by this change, so it is tried again.
+    setProblem(now => now?.kind === "other" ? null : now);
     if (server.current) backedUp.current = backup.write(key, { base: server.current.updatedAt, draft: next });
   }
 
@@ -99,7 +101,7 @@ export function useFormDraft(id: string, ownerId: string, onSaved: (form: SavedF
       return !pending();
     } catch (cause) {
       const error = cause as ApiError;
-      setProblem({ kind: error.offline ? "offline" : error.status === 401 ? "session" : "other", message: messageOf(cause, "Your changes could not be saved.") });
+      setProblem({ kind: error.offline ? "offline" : error.status === 401 ? "session" : "other", message: messageOf(cause, "Your changes could not be saved."), again: Boolean(error.offline) || error.status >= 500 || error.status === 429 });
       return false;
     } finally { running.current = null; setSaving(false); }
   })(), [id, key, setForm]);
@@ -110,11 +112,11 @@ export function useFormDraft(id: string, ownerId: string, onSaved: (form: SavedF
     const timer = setTimeout(() => { void save(); }, 800);
     return () => clearTimeout(timer);
   }, [draft, dirty, problem, conflict, save]);
-  // A lost connection repairs itself.
+  // A lost connection or a busy server repairs itself.
   useEffect(() => {
     if (!problem) return;
     const again = () => { void save(); };
-    const timer = problem.kind === "offline" ? setInterval(again, 10_000) : undefined;
+    const timer = problem.again ? setInterval(again, 10_000) : undefined;
     window.addEventListener("online", again);
     window.addEventListener(signedInEvent, again);
     return () => { clearInterval(timer); window.removeEventListener("online", again); window.removeEventListener(signedInEvent, again); };

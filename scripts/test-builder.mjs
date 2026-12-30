@@ -79,7 +79,7 @@ try {
   assert.deepEqual((await request(`${path}/responses/${original.id}`, { cookie: first })).data, original); checks++;
   const search = (await request(`${path}/responses?page=1&q=Long%20fictional`, { cookie: first })).data;
   assert.equal(search.total, 1); checks++;
-  assert.equal((await request(`${path}/responses?page=1&q=Updated%20consent`, { cookie: first })).data.total, 23); checks++;
+  assert.equal((await request(`${path}/responses?page=1&q=Updated%20consent`, { cookie: first })).data.total, 0, "Search reads the answers, not the questions"); checks++;
   assert.equal((await request(`${path}/responses?page=1&q=%25`, { cookie: first })).data.total, 0); checks++;
   const today = new Date().toISOString().slice(0, 10);
   assert.equal((await request(`${path}/responses?page=1&from=${today}&to=${today}`, { cookie: first })).data.total, 24); checks++;
@@ -136,7 +136,8 @@ try {
     [cellsForm.id, JSON.stringify(cellSchemas)]);
   const cellRejection = await request(`/api/forms/${cellsForm.id}/export`, { cookie: first, expected: 400 });
   assert.match(JSON.stringify(cellRejection.data), /export is too large/);
-  assert.match((await request(`/api/forms/${cellsForm.id}/export?q=Column%20family%200%20only`, { cookie: first })).data, /Column family 0 only/);
+  const { rows: family } = await db.query("SELECT id FROM responses WHERE form_id=$1 AND schema_snapshot->>'title'='Column family 0 only'", [cellsForm.id]);
+  assert.match((await request(`/api/forms/${cellsForm.id}/export?ids=${family.map(row => row.id).join(",")}`, { cookie: first })).data, /Column family 0 only/);
   const copy = (await request(`${path}/duplicate`, { method: "POST", cookie: first, body: {}, expected: 201 })).data;
   assert.notEqual(copy.id, form.id); assert.equal(copy.isPublished, false); assert.equal((await request(`/api/forms/${copy.id}/responses?page=1`, { cookie: first })).data.total, 0); checks += 3;
   const bulkSchema = { title: "Synthetic export-limit fixture", question: { id: randomUUID(), type: "short_text", label: "Fictional", required: false } };
@@ -202,16 +203,16 @@ try {
       fixtures.filter(item => item.archived === older).map(item => item.id).sort().reverse());
     for (const item of records) {
       assert.equal(item.archived, older);
-      assert.deepEqual(Object.keys(item).sort(), ["archived", "createdAt", "id", "isPublished", "responseCount", "title", "updatedAt"]);
+      assert.deepEqual(Object.keys(item).sort(), ["archived", "createdAt", "description", "hasChanges", "id", "isPublished", "publicTitle", "responseCount", "title", "updatedAt"]);
     }
     checks += 9;
   }
   assert.equal(firstPage.records.find(item => item.id === form.id).responseCount, finalTotal);
   assert.ok(firstPage.records.some(item => item.title === largeDraft.title && item.isPublished && item.responseCount === 0));
   const foreignPage = (await request(`/api/forms?status=active&after=${firstPage.nextCursor}`, { cookie: second })).data;
-  assert.deepEqual(foreignPage, { records: [], nextCursor: null }, "A foreign cursor must not page the caller's workspace");
+  assert.deepEqual({ records: foreignPage.records, nextCursor: foreignPage.nextCursor }, { records: [], nextCursor: null }, "A foreign cursor must not page the caller's workspace");
   const wrongStatusPage = (await request(`/api/forms?status=archived&after=${firstPage.nextCursor}`, { cookie: first })).data;
-  assert.deepEqual(wrongStatusPage, { records: [], nextCursor: null });
+  assert.deepEqual({ records: wrongStatusPage.records, nextCursor: wrongStatusPage.nextCursor }, { records: [], nextCursor: null });
   await request("/api/forms?after=invalid", { cookie: first, expected: 400 });
   await request("/api/forms?status=invalid", { cookie: first, expected: 400 });
   const fixturePath = `/api/forms/${firstPage.nextCursor}`;
@@ -221,6 +222,47 @@ try {
   await request(fixturePath, { cookie: second, expected: 404 });
   checks += 6;
   console.log("FORMS_LIST_PASSED bounded summaries, active and archived continuation, workspace isolation, response counts, and full owner detail.");
+
+  // Unfinished work is kept, two windows never overwrite each other, and deleting is owner-only and on purpose.
+  const work = (await request("/api/forms", { method: "POST", cookie: first, body: {}, expected: 201 })).data, workPath = `/api/forms/${work.id}`;
+  const question = { id: randomUUID(), type: "short_text", label: "Fictional name", required: true };
+  const save = (draft, expectedUpdatedAt, expected = 200) => request(workPath, { method: "PATCH", cookie: first, body: { draft, expectedUpdatedAt }, expected });
+  const complete = (await save({ title: "Safe changes", blocks: [question] }, work.updatedAt)).data;
+  assert.equal(complete.unfinished, null);
+  const halfway = (await save({ title: "Safe changes", description: "Typed after", blocks: [question, { ...question, id: randomUUID(), label: "" }] }, complete.updatedAt)).data;
+  assert.equal(halfway.unfinished.description, "Typed after"); assert.equal(halfway.draft.blocks.length, 1);
+  assert.equal((await request(`${workPath}/publish`, { method: "POST", cookie: first, body: {}, expected: 409 })).data.code, "UNFINISHED");
+  assert.equal((await save({ title: "Older window", blocks: [question] }, complete.updatedAt, 409)).data.code, "CHANGED_ELSEWHERE");
+  assert.deepEqual((await request(workPath, { cookie: first })).data.unfinished, halfway.unfinished);
+  const finished = (await save({ title: "Safe changes", blocks: [question] }, halfway.updatedAt)).data;
+  assert.equal(finished.unfinished, null);
+  const live = (await request(`${workPath}/publish`, { method: "POST", cookie: first, body: { expectedUpdatedAt: finished.updatedAt } })).data;
+  const listed = async () => (await request("/api/forms?status=active&q=safe%20changes", { cookie: first })).data.records.find(item => item.id === work.id);
+  assert.equal((await listed()).hasChanges, false);
+  await save({ title: "Safe changes, new name", blocks: [question] }, live.updatedAt);
+  const waiting = await listed();
+  assert.equal(waiting.hasChanges, true); assert.equal(waiting.publicTitle, "Safe changes"); checks += 9;
+
+  // 03:30 UTC on 21 December is still 20 December in New York.
+  await db.query("INSERT INTO responses (form_id, schema_snapshot, answers, created_at) SELECT id, published, $2::jsonb, moment::timestamptz FROM forms CROSS JOIN unnest($3::text[]) moment WHERE id=$1",
+    [work.id, JSON.stringify({ [question.id]: "Late evening" }), ["2026-12-21T03:30:00Z", "2026-12-21T15:00:00Z"]]);
+  const onDay = async (day, zone) => (await request(`${workPath}/responses?page=1&from=${day}&to=${day}&tz=${encodeURIComponent(zone)}`, { cookie: first })).data;
+  assert.equal((await onDay("2026-12-20", "America/New_York")).total, 1); assert.equal((await onDay("2026-12-21", "UTC")).total, 2);
+  await request(`${workPath}/responses?page=1&tz=Nowhere`, { cookie: first, expected: 400 }); checks += 3;
+
+  const [one, two] = (await onDay("2026-12-21", "UTC")).records.map(record => record.id);
+  await request(`${workPath}/responses/${one}`, { method: "DELETE", cookie: second, expected: 404 });
+  await request(`${workPath}/responses`, { method: "DELETE", cookie: second, body: { ids: [one, two] }, expected: 404 });
+  await request(`${path}/responses/${one}`, { method: "DELETE", cookie: first, expected: 404 });
+  await request(`${workPath}/responses/${one}`, { method: "DELETE", cookie: first });
+  assert.equal((await request(`${workPath}/responses`, { method: "DELETE", cookie: first, body: { ids: [one, two] } })).data.deleted, 1);
+  await request(workPath, { method: "DELETE", cookie: first, expected: 409 });
+  await request(`${workPath}/archive`, { method: "POST", cookie: first, body: {} });
+  await request(workPath, { method: "DELETE", cookie: second, expected: 404 });
+  await request(workPath, { method: "DELETE", cookie: first });
+  await request(workPath, { cookie: first, expected: 404 }); checks += 9;
+  console.log("SAFE_CHANGES_PASSED unfinished drafts, two windows, public name, local days and owner-only deletes.");
+
   const publicHeaders = (await request(`/f/${form.id}`)).response.headers;
   assert.ok(publicHeaders.get("content-security-policy")?.includes("frame-ancestors *")); assert.equal(publicHeaders.get("x-frame-options"), null); checks += 2;
   const privateHeaders = (await request("/api/health")).response.headers;

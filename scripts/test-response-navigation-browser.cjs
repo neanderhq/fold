@@ -1,150 +1,75 @@
+// The responses table, its drawer and its filters, against the real app and fictional responses.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { createRequire } = require('node:module');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
-const { build } = createRequire(require.resolve('drizzle-kit'))('esbuild');
+const { randomUUID } = require('node:crypto');
+const { Client } = require('pg');
+const { chromium } = require('playwright');
 
-const origin = process.env.FOLD_APP_URL;
-const output = path.resolve('.cache/response-navigation');
-const report = { status: 'running', checks: [], screenshots: [], errors: [], failures: [] };
-const passed = (name) => { report.checks.push(name); console.log(`PASS ${name}`); };
-const records = Array.from({ length: 20 }, (_, index) => ({
-  id: `response-${index}`, formId: 'ui002', createdAt: '2026-11-19T00:00:00.000Z',
-  schemaSnapshot: { title: `Synthetic response ${index}`, blocks: [{ id: 'answer', type: 'short_text', label: 'Your answer', required: true }] },
-  answers: { answer: `Synthetic answer ${index}` },
-}));
+const origin = process.env.FOLD_APP_URL, database = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
+assert.equal(process.env.DATABASE_URL, database);
+for (const value of [origin, database]) assert.ok(['127.0.0.1', 'localhost'].includes(new URL(value).hostname));
+const run = randomUUID(), email = `responses-${run}@example.invalid`, password = `Fold!${run}`;
+const passed = name => console.log(`PASS ${name}`);
+async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
 
-async function main() {
-  fs.mkdirSync(output, { recursive: true });
-  const response = await fetch(origin);
-  assert.ok(response.ok, 'The parent-owned preview must already be available.');
-  const html = await response.text();
-  const styles = [...html.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*>/g)].map(([link]) => link).join('');
-  assert.ok(styles, 'Use the running preview stylesheet, not a substitute layout.');
-  const bundle = await build({
-    stdin: { contents: 'import React from "react"; import { createRoot } from "react-dom/client"; import { Responses } from "./components/forms/responses"; createRoot(document.getElementById("root")).render(<Responses id="ui002" />);', resolveDir: process.cwd(), loader: 'tsx' },
-    bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic', define: { 'process.env': '{}' },
-  });
-  const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}) });
+(async () => {
+  const db = new Client({ connectionString: database }); await db.connect();
+  const browser = await chromium.launch();
   try {
-    for (const scenario of [
-      { name: 'phone', width: 390, height: 844, reducedMotion: 'no-preference' },
-      { name: 'phone-reduced-motion', width: 390, height: 844, reducedMotion: 'reduce' },
-      { name: 'desktop', width: 1440, height: 1000, reducedMotion: 'no-preference' },
-    ]) {
-      const mobile = scenario.width === 390;
-      const context = await browser.newContext({ viewport: { width: scenario.width, height: scenario.height }, reducedMotion: scenario.reducedMotion, hasTouch: mobile });
-      const page = await context.newPage();
-      page.on('pageerror', (error) => report.errors.push(error.message));
-      await page.addInitScript(() => {
-        window.detailScrolls = [];
-        const original = Element.prototype.scrollIntoView;
-        Element.prototype.scrollIntoView = function (options) {
-          window.detailScrolls.push({ text: this.textContent, ...options });
-          return original.call(this, options);
-        };
-      });
-      await page.route('**/__ui002', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head>${styles}</head><body><div id="root"></div><script src="/__ui002.js"></script></body></html>` }));
-      await page.route('**/__ui002.js', (route) => route.fulfill({ contentType: 'application/javascript', body: bundle.outputFiles[0].text }));
-      let release;
-      let requested;
-      let fail = false;
-      const pendingRequest = new Promise((resolve) => { requested = resolve; });
-      const delayed = new Promise((resolve) => { release = resolve; });
-      await page.route('**/api/forms/ui002/responses**', async (route) => {
-        const url = new URL(route.request().url());
-        const record = records.find((item) => url.pathname.endsWith(`/${item.id}`));
-        if (record?.id === 'response-0') { requested(); await delayed; }
-        await route.fulfill({ status: record && fail ? 500 : 200, json: record ? fail ? { error: 'Synthetic detail failure' } : record : { records, total: records.length, page: 1, pageSize: 20 } });
-      });
-      await page.goto(`${origin}/__ui002`);
-      const list = page.getByRole('region', { name: 'Response list', exact: true });
-      const buttons = list.getByRole('button').filter({ hasText: 'Synthetic answer' });
-      await buttons.first().waitFor();
-      assert.equal(await page.evaluate(() => scrollY), 0);
-      assert.equal(await page.evaluate(() => window.detailScrolls.length), 0);
-      assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
-      passed(`${scenario.name}: no initial scroll or focus transfer`);
-      if (mobile) await buttons.first().tap(); else await buttons.first().click();
-      await pendingRequest;
-      assert.equal(await page.getByRole('region', { name: 'Response detail' }).getByRole('heading').count(), 0);
-      assert.equal(await page.evaluate(() => window.detailScrolls.length), 0);
-      const before = await page.evaluate(() => scrollY);
-      passed(`${scenario.name}: waits for detail data before navigating`);
-      release();
-      const heading = page.getByRole('heading', { name: 'Synthetic response 0', exact: true });
-      await heading.waitFor();
-      if (mobile) {
-        await page.waitForFunction(() => {
-          const target = document.querySelector('[aria-label="Response detail"] h2');
-          const rect = target?.getBoundingClientRect();
-          const detail = document.querySelector('[aria-label="Response detail"]').getBoundingClientRect();
-          return document.activeElement === target && rect.top >= document.querySelector('.fold-header').getBoundingClientRect().bottom && detail.bottom <= innerHeight;
-        });
-        const calls = await page.evaluate(() => window.detailScrolls);
-        assert.equal(calls.length, 1);
-        assert.equal(calls[0].behavior, scenario.reducedMotion === 'reduce' ? 'instant' : 'smooth');
-        assert.ok(await page.evaluate(() => scrollY) > before);
-        passed(`${scenario.name}: loaded detail is focused and visible below sticky header, correct motion preference`);
-      } else {
-        assert.equal(await heading.evaluate((element) => element === document.activeElement), false);
-        assert.equal(await page.evaluate(() => scrollY), before);
-        assert.equal(await page.evaluate(() => window.detailScrolls.length), 0);
-        passed('desktop: selection leaves scroll and focus unchanged');
-      }
-      const screenshot = path.join(output, `${scenario.name}.png`);
-      await page.screenshot({ path: screenshot });
-      report.screenshots.push(screenshot);
-      const second = buttons.nth(1);
-      await second.focus();
-      await second.press('Enter');
-      await page.getByRole('heading', { name: 'Synthetic response 1', exact: true }).waitFor();
-      if (mobile) await page.waitForFunction(() => document.activeElement?.textContent === 'Synthetic response 1');
-      else assert.equal(await second.evaluate((element) => element === document.activeElement), true);
-      passed(`${scenario.name}: keyboard selection works`);
-      let releaseOlder;
-      let olderRequested;
-      const olderPending = new Promise((resolve) => { olderRequested = resolve; });
-      const olderDelay = new Promise((resolve) => { releaseOlder = resolve; });
-      await page.route('**/api/forms/ui002/responses/response-3', async (route) => {
-        olderRequested();
-        await olderDelay;
-        await route.fulfill({ json: records[3] });
-      });
-      await buttons.nth(3).click();
-      await olderPending;
-      await buttons.nth(4).click();
-      await page.getByRole('heading', { name: 'Synthetic response 4', exact: true }).waitFor();
-      if (mobile) await page.waitForFunction(() => document.activeElement?.textContent === 'Synthetic response 4');
-      const callsBeforeOlder = await page.evaluate(() => window.detailScrolls.length);
-      const olderResponse = page.waitForResponse((item) => item.url().endsWith('/responses/response-3'));
-      releaseOlder();
-      await (await olderResponse).finished();
-      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(await page.getByRole('heading', { name: 'Synthetic response 4', exact: true }).count(), 1);
-      assert.equal(await page.evaluate(() => window.detailScrolls.length), callsBeforeOlder);
-      passed(`${scenario.name}: a slow earlier selection cannot replace or refocus the latest response`);
-      fail = true;
-      const callsBeforeFailure = await page.evaluate(() => window.detailScrolls.length);
-      await buttons.nth(2).click();
-      await page.getByText('Synthetic detail failure', { exact: true }).waitFor();
-      assert.equal(await page.evaluate(() => window.detailScrolls.length), callsBeforeFailure);
-      assert.equal(await page.getByRole('heading', { name: 'Synthetic response 4', exact: true }).count(), 1);
-      passed(`${scenario.name}: failed selection does not focus or scroll stale details`);
-      await context.close();
-    }
-    assert.deepEqual(report.errors, [], 'No uncaught browser errors');
-    report.status = 'passed';
-  } catch (error) {
-    report.status = 'failed';
-    report.failures.push(error.message);
-    throw error;
+    const owner = await browser.newContext({ baseURL: origin, locale: 'en-US', timezoneId: 'America/New_York', viewport: { width: 1440, height: 900 }, extraHTTPHeaders: { 'x-forwarded-for': `2001:db8:${run.slice(0, 4)}::1` } });
+    await json(await owner.request.post('/api/auth/sign-up/email', { headers: { origin }, data: { name: 'Fictional owner', email, password } }));
+    const form = await json(await owner.request.post('/api/forms', { headers: { origin }, data: {} }), 201), path = `/forms/${form.id}/responses`;
+    const [who, stars, liked] = [randomUUID(), randomUUID(), randomUUID()];
+    const schema = { title: 'Fictional feedback', blocks: [{ id: who, type: 'short_text', label: 'Your name', required: true }, { id: stars, type: 'rating', label: 'How was your experience?', required: true, max: 5 },
+      { id: liked, type: 'multi_choice', label: 'What worked well?', required: false, options: ['Clarity', 'Speed'] }] };
+    await json(await owner.request.patch(`/api/forms/${form.id}`, { headers: { origin }, data: schema }));
+    await db.query(`INSERT INTO responses (form_id, schema_snapshot, answers, created_at)
+      SELECT $1, $2::jsonb, jsonb_build_object($3::text, 'Person ' || n, $4::text, 1 + n % 5, $5::text, CASE WHEN n % 2 = 0 THEN '["Speed"]'::jsonb ELSE '[]'::jsonb END), '2026-12-19T12:00:00Z'::timestamptz - n * interval '1 hour'
+      FROM generate_series(1, 45) n`, [form.id, JSON.stringify(schema), who, stars, liked]);
+    await db.query('INSERT INTO responses (form_id, schema_snapshot, answers, created_at) VALUES ($1, $2, $3, $4)', [form.id, schema, { [who]: 'Late Evening', [stars]: 5 }, '2026-12-21T03:30:00Z']);
+
+    const page = await owner.newPage(), errors = []; page.setDefaultTimeout(15000); page.on('pageerror', error => errors.push(error.message));
+    const drawer = page.locator('[data-drawer]'), title = drawer.getByRole('heading').first(), rows = page.locator('tbody tr');
+    const count = text => page.getByRole('columnheader', { name: text, exact: true }).waitFor();
+    await page.goto(path); await count('46 responses'); assert.equal(await rows.count(), 20);
+    await page.getByRole('button', { name: 'Person 19', exact: true }).click();
+    await title.filter({ hasText: 'Person 19' }).waitFor(); assert.match(page.url(), /response=/);
+    await page.waitForFunction(() => { const box = document.querySelector('[data-drawer]').getBoundingClientRect(); return box.top >= 0 && box.left >= 0 && box.bottom <= innerHeight && box.right <= innerWidth; });
+    await drawer.getByRole('button', { name: 'Next', exact: true }).click(); await title.filter({ hasText: 'Person 20' }).waitFor(); assert.match(page.url(), /page=2/);
+    await drawer.getByRole('button', { name: 'Previous', exact: true }).click(); await title.filter({ hasText: 'Person 19' }).waitFor();
+    await page.keyboard.press('Escape'); await drawer.waitFor({ state: 'hidden' });
+    passed('A response opens in a drawer on the screen; Next and Previous go on over the pages');
+
+    const search = page.getByLabel('Search answers', { exact: true });
+    await search.fill('experience'); await page.getByText('No matching responses', { exact: true }).waitFor();
+    await search.fill('person 4'); await count('7 of 46 responses'); await search.fill(''); await count('46 responses');
+    await page.getByRole('button', { name: 'Filters' }).click(); await page.getByRole('button', { name: /What worked well/ }).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Speed' }).click(); await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await count('22 of 46 responses'); await page.reload(); await count('22 of 46 responses');
+    passed('Search reads the answers and not the questions; a filter survives a reload');
+
+    await page.goto(`${path}?days=own&from=2026-12-20&to=2026-12-20`); await count('1 of 46 responses');
+    await page.getByRole('button', { name: 'Late Evening', exact: true }).waitFor(); await page.getByText('Dec 20, 2026', { exact: true }).last().waitFor();
+    passed('A day is the day of the person who reads it');
+
+    await page.goto(`${path}?page=2`); await page.getByText('21–40 of 46', { exact: true }).waitFor(); await page.reload(); await page.getByText('21–40 of 46', { exact: true }).waitFor();
+    for (const index of [0, 1]) await rows.nth(index).getByRole('checkbox').click();
+    await page.getByRole('region', { name: 'Selected rows' }).getByRole('button', { name: 'Delete' }).click();
+    const confirm = page.getByRole('alertdialog'); await confirm.getByRole('button', { name: 'Cancel' }).click(); await confirm.waitFor({ state: 'hidden' });
+    assert.equal((await db.query('SELECT count(*)::int n FROM responses WHERE form_id=$1', [form.id])).rows[0].n, 46);
+    await page.getByRole('region', { name: 'Selected rows' }).getByRole('button', { name: 'Delete' }).click(); await confirm.getByRole('button', { name: 'Delete' }).click(); await count('44 responses');
+    assert.equal((await db.query('SELECT count(*)::int n FROM responses WHERE form_id=$1', [form.id])).rows[0].n, 44);
+    passed('Deleting asks first and removes only the chosen responses');
+
+    const { rows: [last] } = await db.query('SELECT id, answers FROM responses WHERE form_id=$1 ORDER BY created_at LIMIT 1', [form.id]);
+    const visitor = await browser.newContext({ baseURL: origin }), link = await visitor.newPage();
+    await link.goto(`${path}?response=${last.id}`); await link.getByLabel('Email address').fill(email); await link.locator('input#password').fill(password);
+    await link.getByRole('button', { name: 'Sign in', exact: true }).click(); await link.locator('[data-drawer]').getByRole('heading', { name: last.answers[who] }).waitFor();
+    passed('The link in an email opens its response after signing in');
+    for (const width of [820, 375]) { await page.setViewportSize({ width, height: 812 }); await page.goto(path); await count('44 responses'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `No sideways scrolling at ${width}`); }
+    assert.deepEqual(errors, []);
+    console.log('RESPONSE_NAVIGATION_PASSED');
   } finally {
     await browser.close();
-    fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2));
+    try { await db.query('DELETE FROM "user" WHERE email=$1', [email]); } finally { await db.end(); }
   }
-  console.log(`${report.checks.length} checks passed. Evidence: ${output}`);
-}
-
-main().catch((error) => { console.error(error); process.exitCode = 1; });
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -112,7 +112,8 @@ try {
     const workspace = (await request("/api/workspace", { cookie })).data;
     assert.equal(workspace.ownerId, me.user.id);
     assert.deepEqual((await request("/api/workspace", { cookie })).data, workspace);
-    assert.deepEqual((await request("/api/forms", { cookie })).data, { records: [], nextCursor: null });
+    const { records, nextCursor, total } = (await request("/api/forms", { cookie })).data;
+    assert.deepEqual({ records, nextCursor, total }, { records: [], nextCursor: null, total: 0 });
     const persisted = await db.query('SELECT count(*) FROM "session" WHERE user_id=$1 AND expires_at > NOW()', [me.user.id]);
     assert.equal(Number(persisted.rows[0].count), 1);
     const credential = await db.query('SELECT 1 FROM "account" WHERE user_id=$1', [me.user.id]);

@@ -34,7 +34,7 @@ let browser;
     for (const title of ['Customer feedback', 'Workshop registration', 'Project enquiry']) {
       await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).click();
       await capture(page, `starter-picker-${starters.length}`);
-      await page.getByRole('dialog', { name: 'Start your next form', exact: true }).getByRole('button', { name: new RegExp(`^${title}`) }).click();
+      await page.getByRole('dialog', { name: 'New form', exact: true }).getByRole('button', { name: new RegExp(`^${title}`) }).click();
       await page.getByLabel('Form title', { exact: true }).waitFor();
       const id = new URL(page.url()).pathname.split('/')[2], form = await json(await owner.request.get(`/api/forms/${id}`));
       assert.equal(form.draft.title, title); assert.equal(form.isPublished, false); assert.equal(form.published, null);
@@ -51,10 +51,10 @@ let browser;
     await page.goto(`/forms/${id}`); await page.getByLabel('Form title', { exact: true }).waitFor();
     await page.locator('.fold-question').first().getByLabel('Question', { exact: true }).fill('Your name');
     for (const index of [2, 3]) {
-      await page.getByRole('button', { name: `Settings for block ${index + 1}`, exact: true }).click();
+      await page.getByRole('button', { name: `Settings for question ${index + 1}`, exact: true }).click();
       await page.locator('.fold-question.is-selected').getByRole('switch', { name: 'Required question', exact: true }).click();
     }
-    await page.getByRole('button', { name: 'Settings for block 3', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings for question 3', exact: true }).click();
     const choices = page.locator('.fold-question.is-selected');
     await choices.getByLabel('Option 1', { exact: true }).fill('Clarity');
     await choices.getByLabel('Option 2', { exact: true }).fill('Speed');
@@ -62,27 +62,27 @@ let browser;
     await choices.getByRole('button', { name: 'Add option', exact: true }).click();
     await choices.getByLabel('Option 4', { exact: true }).fill('Flexibility');
     await choices.getByRole('button', { name: 'Remove option 4', exact: true }).click();
-    await page.getByRole('button', { name: 'Add block', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Add a block', exact: true }).getByRole('button', { name: 'Email', exact: true }).click();
+    await page.getByRole('button', { name: 'Add question', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Add a question', exact: true }).getByRole('button', { name: 'Email', exact: true }).click();
     await page.locator('.fold-question.is-selected').getByLabel('Question', { exact: true }).fill('Email address');
-    await saved(page); await page.reload(); await page.getByRole('tab', { name: 'Questions 5', exact: true }).waitFor();
+    await saved(page); await page.reload(); await page.locator('.fold-question').nth(4).waitFor();
     let form = await json(await owner.request.get(path));
     assert.deepEqual(form.draft.blocks.slice(0, 4).map(block => block.id), starters[0].draft.blocks.map(block => block.id));
     assert.deepEqual(form.draft.blocks[2].options, ['Clarity', 'Speed', 'Support']);
     await capture(page, 'inline-editor');
     passed('Direct question labels, individual choices and add/remove choices autosave and retain their IDs');
 
-    await page.getByRole('tab', { name: 'Settings', exact: true }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click();
     for (const [preset, name] of [['paper', 'Paper'], ['classic', 'Classic'], ['meadow', 'Meadow']]) {
       const previous = form.published?.appearance;
-      await page.getByRole('button', { name, exact: true }).click(); await saved(page);
+      await page.getByRole('radio', { name: new RegExp('^' + name) }).check({ force: true }); await saved(page);
       form = await json(await owner.request.get(path)); assert.equal(form.draft.appearance, preset);
       if (previous) assert.equal((await json(await anonymous.request.get(publicPath))).appearance, previous);
       else assert.equal((await anonymous.request.get(publicPath)).status(), 404);
       await capture(page, `appearance-${preset}`);
-      await page.getByRole('button', { name: /^(Publish|Republish)$/ }).click();
-      await page.getByRole('dialog', { name: 'Share your form', exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.getByRole('button', { name: /^Publish( changes)?$/ }).click();
+      if (previous) await page.getByText('Published', { exact: true }).waitFor();
+      else { await page.getByRole('dialog', { name: 'Share your form', exact: true }).waitFor(); await page.getByRole('button', { name: 'Close', exact: true }).click(); }
       form = await json(await owner.request.get(path));
       assert.equal((await json(await anonymous.request.get(publicPath))).appearance, preset);
       await publicPage.goto(`/f/${id}`); await publicPage.getByRole('button', { name: 'Submit', exact: true }).waitFor();
@@ -146,15 +146,17 @@ let browser;
     passed('PostgreSQL summaries cover all 25 responses, correct multi-choice denominators and shared search/date/ownership rules');
 
     await page.goto(`/forms/${id}/responses`); await page.getByText('25 responses', { exact: true }).waitFor();
-    await page.getByLabel('Search responses', { exact: true }).fill('Alex Morgan'); await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
-    await page.getByText('1 response of 25 total', { exact: true }).waitFor();
-    await page.getByRole('button').filter({ hasText: 'Alex Morgan' }).click();
-    await page.getByRole('heading', { name: 'Your name', exact: true }).waitFor(); await capture(page, 'response-review');
+    await page.getByLabel('Search answers', { exact: true }).fill('Alex Morgan');
+    await page.getByText('1 of 25 responses', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Alex Morgan', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: 'Alex Morgan', exact: true });
+    await drawer.getByText('Your name', { exact: true }).waitFor(); await capture(page, 'response-review');
+    await page.keyboard.press('Escape'); await drawer.waitFor({ state: 'hidden' });
     await page.getByRole('tab', { name: 'Summary', exact: true }).click();
-    await page.getByRole('region', { name: 'Answer summaries', exact: true }).getByText('4.0', { exact: true }).waitFor();
+    await page.getByRole('region', { name: 'Summary of answers', exact: true }).getByText('4.0', { exact: true }).waitFor();
     await capture(page, 'filtered-summary');
-    await page.getByLabel('Search responses', { exact: true }).fill(''); await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
-    await page.getByRole('region', { name: 'Answer summaries', exact: true }).getByText('3.0', { exact: true }).waitFor();
+    await page.getByLabel('Search answers', { exact: true }).fill('');
+    await page.getByRole('region', { name: 'Summary of answers', exact: true }).getByText('3.0', { exact: true }).waitFor();
     await capture(page, 'all-response-summary');
     passed('Scannable response rows and summary tab follow the applied filters');
 
@@ -173,7 +175,7 @@ let browser;
 
     await page.setViewportSize({ width: 375, height: 900 }); await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).click(); await capture(page, 'starter-picker-mobile');
     await page.getByRole('button', { name: 'Close', exact: true }).click(); await page.goto(`/forms/${id}`); await page.getByLabel('Form title', { exact: true }).waitFor(); await capture(page, 'editor-mobile');
-    await page.getByRole('tab', { name: 'Settings', exact: true }).click(); await capture(page, 'settings-mobile');
+    await page.getByRole('link', { name: 'Settings', exact: true }).locator('visible=true').click(); await capture(page, 'settings-mobile');
     assert.deepEqual(errors, []);
     passed('Starter picker, editor, presets and public form fit a 375px phone without overflow');
     fs.writeFileSync(`${output}/report.json`, JSON.stringify({ status: 'passed', checks }, null, 2));
