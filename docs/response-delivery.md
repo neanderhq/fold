@@ -25,7 +25,8 @@ acceptance stay in the history without a managed retry action.
 Google Sheets sync is paused because Neander does not provide a managed
 Sheets authorization for Fold. Its settings are hidden by `showSheets` in
 `components/forms/response-alerts.tsx`; previous mappings and delivery history
-are kept. Disconnecting removes the mapping and cancels outstanding writes,
+are kept. A form that was connected earlier says in its **Settings** that Sheets
+is paused, links to the spreadsheet and offers **Disconnect**. Disconnecting removes the mapping and cancels outstanding writes,
 while preserving existing Google rows and all Fold responses. Use CSV export
 from Responses when a spreadsheet is needed.
 

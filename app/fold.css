@@ -311,7 +311,7 @@ body { overflow-wrap: break-word; }
   .fold-split { margin: 0 -16px -32px; }
 }
 @media (max-width: 767px) {
-  [data-page-heading] [data-slot="button"], .fold-settings-page :is([data-slot="input"], [data-setting-value] > [data-slot="button"]), .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
+  [data-page-heading] [data-slot="button"], .fold-settings-page :is([data-slot="input"], [data-setting-value] > [data-slot="button"], [data-setting-value] > div > [data-slot="button"]), .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
   /* One row that stays: saving and publishing are in reach on a long form too. */
   .fold-toolbar { padding-block: 8px; }
   .fold-save-actions { flex: none; gap: 8px; }

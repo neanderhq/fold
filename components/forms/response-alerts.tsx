@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { api, messageOf } from "@/lib/api-client";
 import { exactDate } from "@/lib/dates";
-import type { AlertView, DeliveryRow, SheetsView } from "@/lib/response-delivery";
+import type { AlertView, DeliveryRow, SheetsConnection, SheetsView } from "@/lib/response-delivery";
 import { useApi } from "@/lib/use-api";
 import { Disclosure } from "@/components/house/motion";
 import { SettingRow } from "@/components/house/setting-row";
@@ -12,11 +12,12 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useWorkspace } from "@/components/workspace/shell";
+import { Confirm } from "./list-parts";
 import { SheetsSettings } from "./sheets-settings";
 
 type DeliveryView = { alert: AlertView; sheets: SheetsView; recent: DeliveryRow[] };
 
-/** Google Sheets waits until Neander gives this app access. Everything behind it still works: set this to true to show it again. */
+/** Google Sheets waits until Neander gives this app access. Everything behind it still works: set this to true to show it again. Until then only a form connected earlier says that it is paused. */
 const showSheets: boolean = false;
 
 const words: Record<DeliveryRow["status"], string> = {
@@ -51,6 +52,19 @@ export function ResponseAlerts({ id }: { id: string }) {
         <Button asChild size="sm" variant="ghost"><Link href={`/forms/${id}/responses?response=${item.responseId}`}>Open response</Link></Button>
       </li>)}</ul>
     </Disclosure></div>}
-    {showSheets && data && <SheetsSettings settings={data.sheets} busy={busy} onAction={perform} />}
+    {data && (showSheets ? <SheetsSettings settings={data.sheets} busy={busy} onAction={perform} />
+      : data.sheets.connection && <PausedSheet connection={data.sheets.connection} busy={busy} disconnect={async () => { await api(path, "POST", { action: "sheets-disconnect" }); await refresh(); }} />)}
   </>;
+}
+
+function PausedSheet({ connection, busy, disconnect }: { connection: SheetsConnection; busy: boolean; disconnect: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  return <SettingRow id="sheets" label="Google Sheets is paused"
+    help={`New responses are not added to the tab “${connection.title}”. They are all saved here, and Export CSV gives you a file for your spreadsheet. The connection is kept.`}>
+    <div className="flex flex-wrap gap-2 sm:justify-end"><Button asChild data-action="secondary" variant="outline"><a href={`https://docs.google.com/spreadsheets/d/${connection.spreadsheetId}/edit#gid=${connection.sheetId}`} target="_blank" rel="noreferrer">Open spreadsheet</a></Button>
+    <Button data-action="secondary" variant="outline" disabled={busy} onClick={() => setAsking(true)}>Disconnect</Button></div>
+    <Confirm open={asking} onOpenChange={setAsking} title="Disconnect Google Sheets?" action="Disconnect" run={disconnect}>
+      This form forgets the spreadsheet. The rows already in it stay, and so do all responses here.
+    </Confirm>
+  </SettingRow>;
 }

@@ -403,6 +403,23 @@ async function main() {
     }
     assert.equal((await ledger()).some(row => row.key === alertKey(legacy.id)), false);
     assert.equal(await page.getByText("Google Sheets", { exact: false }).count(), 0, "Google Sheets stays hidden until it can be connected");
+    const connection = { spreadsheetId: "fictional-spreadsheet-1234", sheetId: 7, title: "Fold responses", fields: [{ id: question, label: "Your question", type: "short_text" }] };
+    const storedSheet = async () => (await db.query("SELECT sheets FROM response_settings WHERE form_id = $1", [form.id])).rows[0].sheets;
+    await db.query("UPDATE response_settings SET sheets = $1 WHERE form_id = $2", [{ connection }, form.id]);
+    await page.reload();
+    const paused = page.getByRole("group", { name: "Google Sheets is paused", exact: true });
+    await paused.getByText("The connection is kept.", { exact: false }).waitFor();
+    assert.ok((await paused.getByRole("link", { name: "Open spreadsheet", exact: true }).getAttribute("href")).includes(connection.spreadsheetId));
+    await capture(page, "sheets-paused-phone");
+    await paused.getByRole("button", { name: "Disconnect", exact: true }).click();
+    const leaving = page.getByRole("alertdialog", { name: "Disconnect Google Sheets?", exact: true });
+    await leaving.getByRole("button", { name: "Cancel", exact: true }).click();
+    await leaving.waitFor({ state: "hidden" });
+    assert.deepEqual(await storedSheet(), { connection }, "Seeing the notice or cancelling keeps the connection");
+    await paused.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await leaving.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await paused.waitFor({ state: "hidden" });
+    assert.deepEqual(await storedSheet(), {});
     assert.equal((await perform({ action: "sheets-start" })).status(), 409);
     assert.equal((await json(await owner.request.get(formPath + "/responses"))).length, 15);
 
