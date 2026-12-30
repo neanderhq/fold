@@ -189,6 +189,12 @@ let browser;
       assert.deepEqual(seen, { wide: false, moving: motion === 'reduce' ? 0 : 3 }, address);
       await tab.unroute(slow); letGo(); await tab.locator(done).first().waitFor(); await heart.waitFor({ state: 'detached' });
     }
+    const answer = (await json(await owner.request.get(`/api/forms/${id}/responses?page=1`))).records[0].id;
+    for (const view of ['', 'view=summary&']) {
+      await page.route(/\/responses/, route => route.request().resourceType() === 'document' ? route.continue() : hold(route)); await page.goto(`/forms/${id}/responses?${view}response=${answer}`);
+      await page.getByRole('dialog').locator('[data-heart]').waitFor(); assert.equal(await page.locator('[data-heart]:visible').count(), 1, 'an opened response shows the only logo');
+      await page.unroute(/\/responses/); letGo(); await page.getByRole('dialog').getByText(/^Sent /).waitFor();
+    }
     await publicPage.route(slow, route => route.abort()); await publicPage.goto(`/f/${id}`);
     await publicPage.getByRole('button', { name: 'Try again', exact: true }).waitFor(); assert.equal(await publicPage.locator('[data-heart]').count(), 0); await publicPage.unroute(slow);
     passed('Slow pages show one logo loader, without motion when that is asked, and a failed load ends in Try again');

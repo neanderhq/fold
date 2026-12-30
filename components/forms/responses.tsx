@@ -143,8 +143,7 @@ export function Responses() {
       <TabsContent value="responses" className="grid min-w-0 gap-4">
         <span role="status" className="sr-only">{waiting && data ? "Loading responses…" : filtered ? `${plural(total, "response")} found` : ""}</span>
         {error ? <ListProblem message={error.message} retry={() => void refresh()} /> :
-          // An opened response shows its own heart, so there is never a second one.
-          !data ? !open && <Loading label="Loading responses…" /> :
+          !data ? <Loading label="Loading responses…" /> :
           <div data-table-frame="" role="region" tabIndex={0} aria-label="Responses" aria-busy={waiting} className="fold-answer-table overflow-x-auto">
             <Table>
               <TableHeader><TableRow>
