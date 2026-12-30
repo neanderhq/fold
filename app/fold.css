@@ -314,8 +314,15 @@ body { overflow-wrap: break-word; }
   .fold-response-tools [data-slot="tabs-list"] { height: 44px; }
   .fold-toast button { min-width: 44px; min-height: 44px; }
   .fold-name-cell { max-width: 260px; }
-  [data-select-all] { position: relative; }
-  [data-select-all]::after { content: ""; position: absolute; inset: -14px; }
+  /* Small to look at, 44 px to touch. */
+  .fold-name-cell a, .fold-row-open { margin-block: -12px; padding-block: 12px; }
+  .fold-name-cell a { display: inline-block; }
+  .fold-quiet-link, tbody [data-slot="dropdown-menu-trigger"], [data-app-content] :is([data-slot="checkbox"], [data-slot="switch"]) { position: relative; }
+  .fold-quiet-link::after, tbody [data-slot="dropdown-menu-trigger"]::after, [data-app-content] :is([data-slot="checkbox"], [data-slot="switch"])::after { content: ""; position: absolute; inset: -14px; }
+  .fold-quiet-link::after { inset: -14px -18px; }
+  tbody [data-slot="dropdown-menu-trigger"]::after { inset: -6px; }
+  .fold-question-tools button:not([role]) { width: 44px; height: 44px; }
+  .fold-title-input, .fold-question-settings [data-slot="input"], .fold-question-constraints [data-slot="input"], [data-empty-state] [data-slot="button"] { min-height: 44px; }
   .fold-pager [data-slot="button"] { width: 44px; height: 44px; }
   .fold-appearance-option { padding: 7px; }
   :is(.fold-public, .fold-preview-sheet) [data-slot="button"] { min-height: 44px; }
