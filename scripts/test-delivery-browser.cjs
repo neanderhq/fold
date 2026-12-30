@@ -418,6 +418,7 @@ async function main() {
     assert.deepEqual(await storedSheet(), { connection }, "Seeing the notice or cancelling keeps the connection");
     await paused.getByRole("button", { name: "Disconnect", exact: true }).click();
     await leaving.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await leaving.waitFor({ state: "hidden" });
     await paused.waitFor({ state: "hidden" });
     assert.deepEqual(await storedSheet(), {});
     assert.equal((await perform({ action: "sheets-start" })).status(), 409);
