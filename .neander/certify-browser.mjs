@@ -6,7 +6,7 @@ export async function checkBuilder(origin, cookie, { title, lodging, nights, rep
   await verifyBrowser({ origin, cookie, scenario: 'fold-builder' }, async (page, check, networkErrors) => {
     const response = await page.goto('/', { waitUntil: 'load' });
     check('dashboard-navigation', response?.ok() ?? false);
-    const fixture = page.getByRole('heading', { name: title, exact: true });
+    const fixture = page.getByRole('link', { name: title, exact: true });
     await fixture.waitFor();
     check('saved-form-visible', await fixture.isVisible());
     const dashboard = page.getByRole('button', { name: 'New form', exact: true });
@@ -14,43 +14,25 @@ export async function checkBuilder(origin, cookie, { title, lodging, nights, rep
     check('dashboard-requests-succeeded', networkErrors() === 0);
 
     await fixture.click();
+    await page.waitForURL(/\/forms\/[^/]+$/);
     await checkQuestionCards(page, check, { lodging, nights });
     check('builder-requests-succeeded', networkErrors() === 0);
     await checkCsvDownloads(page, check, csvFixture);
     check('csv-requests-succeeded', networkErrors() === 0);
 
-    const { formId, questionId, otherQuestionId } = historicalFixture;
+    const { formId } = historicalFixture;
     const responses = await page.goto(`/forms/${formId}/responses`, { waitUntil: 'load' });
     check('responses-navigation', responses?.ok() ?? false);
-    const rowsShown = page.getByRole('region', { name: 'Response list' }).locator('button[aria-pressed]');
-    await rowsShown.nth(1).waitFor();
-    check('both-historical-responses-visible', await rowsShown.count() === 2);
-    const exportButton = page.getByRole('button', { name: 'Export CSV', exact: true });
-    const helpIds = (await exportButton.getAttribute('aria-describedby') ?? '').trim().split(/\s+/).filter(Boolean);
-    const guidance = [];
-    for (const id of helpIds) {
-      const help = page.locator(`[id=${JSON.stringify(id)}]`);
-      if (await help.isVisible()) guidance.push(await help.innerText());
-    }
-    const description = guidance.join(' ').replace(/\s+/g, ' ');
-    check('csv-guidance-visible', guidance.length > 0);
-    check('csv-guidance-describes-export',
-      description.includes('Renamed questions can appear in multiple CSV columns.') &&
-      description.includes('With the default headings, matching IDs in brackets identify the same question.') &&
-      description.includes('If a cell is blank, check the column with the wording shown when that response was submitted.'));
-
-    const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
-    const csv = await readFile(await download.path(), 'utf8');
-    // All fields in this fixture are quoted and contain no commas or newlines.
-    const [header, ...rows] = csv.trim().split('\r\n').map(line => line.split(','));
-    const original = header.indexOf(`"Guest count [${questionId}]"`);
-    const renamed = header.indexOf(`"Number of guests [${questionId}]"`);
-    const separate = header.indexOf(`"Number of guests [${otherQuestionId}]"`);
-    check('csv-historical-headings-share-question-id', original >= 0 && renamed >= 0);
-    check('csv-historical-answers-in-original-columns', rows.length === 2 &&
-      rows.some(row => row[original] === '"2"' && row[renamed] === '""' && row[separate] === '""') &&
-      rows.some(row => row[original] === '""' && row[renamed] === '"3"' && row[separate] === '"4"'));
-    check('csv-identical-label-keeps-separate-question-id', separate >= 0);
+    await page.getByText('2 responses', { exact: true }).waitFor();
+    check('both-historical-responses-visible', await page.locator('.fold-row-open').count() === 2);
+    // One column per question under its present name, whatever it was called when someone answered.
+    const [header, ...rows] = (await exportCsv(page, check, 2, 'historical')).map(line => line.split(','));
+    check('csv-renamed-question-has-one-column',
+      isDeepStrictEqual(header, ['\ufeff"Sent"', '"Number of guests"', '"Number of guests (2)"', '"Response ID"']));
+    check('csv-historical-answers-under-present-name', rows.length === 2 &&
+      rows.some(row => row[1] === '"2"' && row[2] === '""') &&
+      rows.some(row => row[1] === '"3"' && row[2] === '"4"'));
+    check('csv-same-wording-keeps-questions-apart', new Set(header).size === header.length);
     check('responses-requests-succeeded', networkErrors() === 0);
     await checkRepublish(page, check, republishFormId);
     check('republish-requests-succeeded', networkErrors() === 0);
@@ -59,10 +41,19 @@ export async function checkBuilder(origin, cookie, { title, lodging, nights, rep
 
 async function checkQuestionCards(page, check, { lodging, nights }) {
   const card = page.locator(`[data-block-id="${nights.id}"]`);
-  const cardSettings = card.getByRole('button', { name: 'Settings for block 2', exact: true });
+  const cardSettings = card.getByRole('button', { name: 'Settings for question 2', exact: true });
   await cardSettings.waitFor();
-  const visibility = card.locator('summary').filter({ hasText: /^Visibility/ });
-  const numberLimits = card.locator('summary').filter({ hasText: /^Number limits/ });
+  const visibility = card.getByRole('button', { name: /^When to show it/ });
+  const numberLimits = card.getByRole('button', { name: /^Limits/ });
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
+  const toggle = async (disclosure, open) => {
+    await disclosure.press('Enter');
+    await card.locator(`button[aria-expanded="${open}"]`).and(disclosure).waitFor();
+  };
+  const choose = async (label, option) => {
+    await card.getByRole('combobox', { name: label, exact: true }).click();
+    await page.getByRole('option', { name: option, exact: true }).click();
+  };
   check('eligible-settings-visible-on-collapsed-card',
     await cardSettings.getAttribute('aria-expanded') === 'false' &&
     await visibility.isVisible() && await numberLimits.isVisible());
@@ -70,29 +61,28 @@ async function checkQuestionCards(page, check, { lodging, nights }) {
     await page.locator(`[data-block-id="${lodging.id}"] .fold-question-constraints`).count() === 0);
 
   await cardSettings.press('Tab');
-  check('visibility-is-keyboard-focusable', await visibility.evaluate(el => el === document.activeElement));
-  await page.keyboard.press('Enter');
-  const controller = card.getByLabel('Show this question when', { exact: true });
-  await controller.selectOption(lodging.id);
-  await card.getByLabel('Answer is', { exact: true }).selectOption('Yes');
-  await visibility.press('Enter');
+  check('visibility-is-keyboard-focusable', await focused(visibility));
+  await toggle(visibility, true);
+  await choose('Show this question', 'Depending on “Need lodging?”');
+  await choose('When the answer is', 'Yes');
+  await toggle(visibility, false);
   check('collapsed-visibility-shows-condition',
-    !await controller.isVisible() && await visibility.getByText('When “Need lodging?” is “Yes”', { exact: true }).isVisible());
+    await visibility.getByText('When “Need lodging?” is “Yes”', { exact: true }).isVisible());
 
   await page.keyboard.press('Tab');
-  check('number-limits-are-keyboard-focusable', await numberLimits.evaluate(el => el === document.activeElement));
-  await page.keyboard.press('Enter');
-  const min = card.getByLabel('Minimum', { exact: true });
-  const max = card.getByLabel('Maximum', { exact: true });
+  check('number-limits-are-keyboard-focusable', await focused(numberLimits));
+  await toggle(numberLimits, true);
+  const min = card.getByLabel('Smallest number', { exact: true });
+  const max = card.getByLabel('Largest number', { exact: true });
   await min.fill('1');
   await max.fill('7');
-  await numberLimits.press('Enter');
+  await toggle(numberLimits, false);
   check('collapsed-number-limits-show-configured-bounds',
-    !await min.isVisible() && await numberLimits.getByText('Minimum 1, Maximum 7', { exact: true }).isVisible());
-  await numberLimits.press('Enter');
+    await numberLimits.getByText('from 1 up to 7', { exact: true }).isVisible());
+  await toggle(numberLimits, true);
   await max.fill('');
   check('maximum-cleared', await max.inputValue() === '');
-  await numberLimits.press('Enter');
+  await toggle(numberLimits, false);
 
   const mobilePreview = page.getByRole('group', { name: 'Builder view', exact: true })
     .getByRole('button', { name: 'Preview', exact: true });
@@ -157,16 +147,13 @@ async function checkRepublish(editor, check, id) {
 
   await editor.goto(`/forms/${id}`);
   const editorPane = editor.getByRole('region', { name: 'Form editor', exact: true });
-  const republish = editor.getByRole('button', { name: 'Republish', exact: true });
+  const republish = editor.getByRole('button', { name: 'Publish changes', exact: true });
   const review = editor.getByRole('alertdialog', { name: 'Review newly required questions', exact: true });
-  const share = editor.getByRole('dialog', { name: 'Share your form', exact: true });
+  // The badge reads "Unpublished changes" until everyone sees the draft.
+  const live = () => editor.getByText('Published', { exact: true }).waitFor();
   const saved = editor.getByRole('status', { name: 'Draft save status', exact: true }).getByText('All changes saved', { exact: true });
-  async function closeShare() {
-    await share.getByRole('button', { name: 'Close', exact: true }).click();
-    await share.waitFor({ state: 'hidden' });
-  }
-  await editorPane.getByRole('button', { name: 'Add block', exact: true }).click();
-  await editor.getByRole('dialog', { name: 'Add a block', exact: true }).getByRole('button', { name: 'Long text', exact: true }).click();
+  await editorPane.getByRole('button', { name: 'Add question', exact: true }).click();
+  await editor.getByRole('dialog', { name: 'Add a question', exact: true }).getByRole('button', { name: 'Long text', exact: true }).click();
   const added = editorPane.locator('.fold-question.is-selected');
   await added.getByLabel('Question', { exact: true }).fill('Meal preferences');
   const required = added.getByRole('switch', { name: 'Required question', exact: true });
@@ -181,7 +168,7 @@ async function checkRepublish(editor, check, id) {
   await required.click();
   await saved.waitFor();
   await republish.click();
-  await closeShare();
+  await live();
   await fillResponse('Fictional optional respondent');
   await meal.waitFor();
   await submit.click();
@@ -192,8 +179,8 @@ async function checkRepublish(editor, check, id) {
   await saved.waitFor();
   await republish.click();
   check('optional-to-required-review-shows-question', await review.getByText('Meal preferences', { exact: true }).isVisible());
-  await review.getByRole('button', { name: 'Confirm republish', exact: true }).click();
-  await closeShare();
+  await review.getByRole('button', { name: 'Publish changes', exact: true }).click();
+  await live();
   await fillResponse('Fictional required respondent');
   await submit.click();
   check('required-question-blocks-blank-submit', (await meal.getAttribute('aria-invalid')) === 'true');
@@ -205,7 +192,7 @@ async function checkRepublish(editor, check, id) {
   await editorPane.locator('#question').fill('Registrant name');
   await saved.waitFor();
   await republish.click();
-  await closeShare();
+  await live();
   await visitor.reload();
   await visitor.getByLabel(/^Registrant name/).waitFor();
   check('wording-only-change-skips-review', await visitor.getByLabel(/^Registrant name/).isVisible());
@@ -214,30 +201,25 @@ async function checkRepublish(editor, check, id) {
   await visitor.close();
 }
 
-async function checkCsvDownloads(page, check, { formId, first, second, arrival }) {
-  await page.goto(`/forms/${formId}/responses`, { waitUntil: 'load' });
-  const exportButton = page.getByRole('button', { name: 'Export CSV', exact: true });
-  async function downloadRows() {
-    const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
-    return (await readFile(await download.path(), 'utf8')).trimEnd().split('\r\n');
-  }
-  const [fullHeader, ...fullRows] = await downloadRows();
-  await page.getByRole('checkbox', { name: 'Readable CSV headings' }).check();
-  const [readableHeader, ...readableRows] = await downloadRows();
+async function exportCsv(page, check, count, name) {
+  await page.getByRole('button', { name: 'Export CSV', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export responses', exact: true });
+  check(`csv-${name}-guidance-visible`, await dialog.getByText('a column for each question', { exact: false }).isVisible());
+  const [download] = await Promise.all([
+    page.waitForEvent('download'), dialog.getByRole('button', { name: `Export ${count}`, exact: true }).click(),
+  ]);
+  await dialog.waitFor({ state: 'hidden' });
+  // The fixtures contain no line breaks.
+  return (await readFile(await download.path(), 'utf8')).trimEnd().split('\r\n');
+}
 
-  const metadata = '\ufeff"Response ID","Submitted (UTC)","Form title"';
-  // Response ordering can tie on timestamp, so use the historical label present in the first column.
-  const renamedFirst = fullHeader.startsWith(`${metadata},"Guest name [${first}]"`);
-  const fullLabels = [`Name [${first}]`, `Name [${second}]`, `Arrival [${arrival}]`, `Guest name [${first}]`];
-  const readableLabels = ['Name (1)', 'Name (2)', 'Arrival', 'Guest name'];
-  const header = labels => metadata + ',' + (renamedFirst ? [labels[3], ...labels.slice(1, 3), labels[0]] : labels)
-    .map(label => `"${label}"`).join(',');
-  check('csv-full-id-headings', fullHeader === header(fullLabels));
-  check('csv-readable-headings', readableHeader === header(readableLabels));
-  check('csv-historical-answers',
-    readableRows.length === 2 &&
-    readableRows.some(row => row.endsWith(renamedFirst ? ',"","Sam","Noon","Pat"' : ',"Pat","Sam","Noon",""')) &&
-    readableRows.some(row => row.endsWith(renamedFirst
-      ? `,"'+1 ""quoted""","Jo","Evening",""` : `,"","Jo","Evening","'+1 ""quoted"""`)) &&
-    [...readableRows].sort().join('\n') === [...fullRows].sort().join('\n'));
+async function checkCsvDownloads(page, check, { formId }) {
+  await page.goto(`/forms/${formId}/responses`, { waitUntil: 'load' });
+  await page.getByText('2 responses', { exact: true }).waitFor();
+  const [header, ...rows] = await exportCsv(page, check, 2, 'renamed');
+  check('csv-readable-headings', header === '\ufeff"Sent","Guest name","Name","Arrival","Response ID"');
+  check('csv-earlier-and-later-answers', rows.length === 2 &&
+    rows.some(row => row.includes(',"Pat","Sam","Noon",')) &&
+    // A spreadsheet must not read an answer as a formula.
+    rows.some(row => row.includes(`,"'+1 ""quoted""","Jo","Evening",`)));
 }

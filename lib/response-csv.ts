@@ -1,7 +1,9 @@
-import { answerText, blocksOf, isContent, savedAnswerStatus } from "./form-schema";
-import type { SavedResponse } from "./form-types";
+import { answerText, answerWords, blocksOf, isContent, savedAnswerStatus } from "./form-schema";
+import type { ResponseColumn, SavedResponse } from "./form-types";
 
-export type CsvHeadings = "full-id" | "readable";
+/** The app's own export names the columns itself: one per question, whatever it was called before. */
+export type QuestionColumns = { columns: ResponseColumn[]; zone: string };
+export type CsvHeadings = "full-id" | "readable" | QuestionColumns;
 
 const metadataHeadings = ["Response ID", "Submitted (UTC)", "Form title"];
 
@@ -47,7 +49,24 @@ function readableHeadings(columns: Map<string, { label: string }>, includeAnswer
   return { answers, statuses };
 }
 
+function* questionCsvRows(records: SavedResponse[], { columns, zone }: QuestionColumns) {
+  const line = (cells: string[]) => cells.map(csvCell).join(",") + "\r\n";
+  const used = new Map<string, number>([["sent", 1], ["response id", 1]]);
+  const names = columns.map(({ label }) => {
+    const key = label.toLowerCase(), count = (used.get(key) ?? 0) + 1;
+    used.set(key, count);
+    return count === 1 ? label : `${label} (${count})`;
+  });
+  // Year first, so spreadsheets read and sort it in every country.
+  const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, dateStyle: "short", timeStyle: "short" });
+  yield "\ufeff" + line(["Sent", ...names, "Response ID"]);
+  for (const record of records) {
+    yield line([clock.format(new Date(record.createdAt)), ...columns.map(({ id }) => answerWords(record.answers[id])), record.id]);
+  }
+}
+
 export function* responseCsvRows(records: SavedResponse[], includeAnswerStatus = false, headings: CsvHeadings = "full-id") {
+  if (typeof headings === "object") { yield* questionCsvRows(records, headings); return; }
   const columns = new Map<string, { id: string; label: string }>();
   for (const record of records) for (const block of blocksOf(record.schemaSnapshot).filter((item) => !isContent(item))) columns.set(`${block.id}\u0000${block.label}`, { id: block.id, label: block.label });
   const fields = [...columns];

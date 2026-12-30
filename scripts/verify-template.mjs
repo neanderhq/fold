@@ -206,7 +206,6 @@ async function main() {
       assert.match(directAlert.detail, /direct SES/);
       const action = data => check.request.post(privatePath + "/integrations", { headers: { origin: origin.origin }, data });
       assert.equal(settings.alert.enabled, true);
-      assert.equal(settings.alert.awaitingCode, false);
       assert.equal(oldAlert.canCheckMail, false);
       assert.equal(directAlert.canCheckMail, false);
       await json(await action({ action: "retry", responseId: answer.id, kind: "alert" }), 409);
@@ -218,11 +217,11 @@ async function main() {
         await mkdir(file, { recursive: true });
         const settingsPage = await check.newPage();
         await settingsPage.goto(origin.origin + "/forms/" + FORM + "/integrations");
-        await settingsPage.getByText("Fictional archival sheet", { exact: false }).waitFor();
+        await settingsPage.getByRole("switch", { name: "Email me new responses" }).waitFor();
         for (const width of [1440, 375]) {
           await settingsPage.setViewportSize({ width, height: 812 });
           assert.ok(await settingsPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-          await settingsPage.screenshot({ path: join(file, `sheets-paused-${width}.png`), fullPage: true });
+          await settingsPage.screenshot({ path: join(file, `form-settings-${width}.png`), fullPage: true });
         }
       }
       await json(await action({ action: "retry", responseId: answer.id, kind: "sheets" }), 409);
@@ -244,10 +243,10 @@ async function main() {
     const context = await browser.newContext({ viewport: { width: 1500, height: 1000 } }), page = await context.newPage();
     await page.goto(origin.origin);
     assert.match(await page.title(), /Form Builder/);
-    await page.getByLabel("Email", { exact: true }).fill("owner@fold.test");
+    await page.getByLabel("Email address", { exact: true }).fill("owner@fold.test");
     await page.getByLabel("Password", { exact: true }).fill(password);
-    await page.getByRole("button", { name: "Log in", exact: true }).click();
-    await page.getByRole("heading", { name: "Customer feedback", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.getByRole("link", { name: "Customer feedback", exact: true }).waitFor();
     const url = origin.origin + "/api/forms/" + FORM;
     const oldDraft = (await json(await context.request.get(url))).draft;
     const edited = { ...oldDraft, title: "Fictional template edit " + suffix };
@@ -265,7 +264,7 @@ async function main() {
     await run(process.execPath, ["scripts/test-foundation.mjs", `--origin=${origin.origin}`], { env });
     await verifyBuilder(databaseUrl);
     await run(process.execPath, ["scripts/test-sheets.mjs"], { env });
-    for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional"]) {
+    for (const suite of ["builder", "response-navigation", "editor", "product-polish", "multi-page", "conditional", "work-is-kept", "settings"]) {
       await run(process.execPath, [`scripts/test-${suite}-browser.cjs`], { env });
     }
     const mailEnv = { ...env, FOLD_MAIL_RESTART_FILE: join(directory, "mail-restart.json") };

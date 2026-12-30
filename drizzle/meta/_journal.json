@@ -64,6 +64,20 @@
       "when": 1798438800000,
       "tag": "0008_alert_dispatch_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798588800000,
+      "tag": "0009_drafts_and_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798616891165,
+      "tag": "0010_form_logos",
+      "breakpoints": true
     }
   ]
 }

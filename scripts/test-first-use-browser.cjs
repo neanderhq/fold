@@ -40,21 +40,19 @@ async function main() {
     await capture(page, "00-entry");
     await page.getByRole("button", { name: "Create an account" }).press("Enter");
     await page.getByLabel("Your name").fill("Avery Lane");
-    await page.getByLabel("Email", { exact: true }).fill("avery@harbor-workshop.example");
+    await page.getByLabel("Email address", { exact: true }).fill("avery@harbor-workshop.example");
     await page.getByLabel("Password", { exact: true }).fill("Fictional Fold password!");
-    assert.equal(await page.getByLabel("Email", { exact: true }).getAttribute("data-slot"), "input");
-    assert.equal(await page.getByRole("button", { name: "Create your workspace" }).getAttribute("data-slot"), "button");
     await capture(page, "01-owner-signup");
-    await page.getByRole("button", { name: "Create your workspace" }).press("Enter");
-    await page.getByRole("heading", { name: "Your first form starts here" }).waitFor();
+    await page.getByRole("button", { name: "Create account" }).press("Enter");
+    await page.getByRole("heading", { name: "No forms yet" }).waitFor();
     await capture(page, "02-empty-workspace");
     assert.equal(await size('workspaces'), 1);
-    await page.getByRole("button", { name: "Create a form", exact: true }).click();
+    await page.getByRole("region", { name: "Active forms" }).getByRole("button", { name: "New form", exact: true }).click();
     await page.getByRole("button", { name: /Blank form/ }).click();
     await page.getByLabel("Form title").fill("Harbor workshop registration");
     async function add(type) {
-      await page.getByRole("button", { name: "Add block", exact: true }).click();
-      await page.getByRole("button", { name: type, exact: true }).click();
+      await page.getByRole("button", { name: "Add question", exact: true }).click();
+      await page.getByRole("dialog", { name: "Add a question" }).getByRole("button", { name: type, exact: true }).click();
     }
     await add("Single choice");
     const blocks = page.locator("[data-block-id]");
@@ -67,14 +65,15 @@ async function main() {
     await follow.locator("textarea.fold-inline-question").fill("Dietary details");
     const required = follow.getByRole("switch", { name: "Required question" });
     if (await required.getAttribute("aria-checked") === "false") await required.click();
-    await follow.locator("summary").filter({ hasText: /^Visibility/ }).press("Enter");
-    const controllerId = await chooser.getAttribute("data-block-id");
-    await follow.getByLabel("Show this question when").selectOption(controllerId);
-    await follow.getByLabel("Answer is", { exact: true }).selectOption("Yes");
+    await follow.getByRole("button", { name: /^When to show it/ }).press("Enter");
+    await follow.getByRole("combobox", { name: "Show this question", exact: true }).click();
+    await page.getByRole("option", { name: "Depending on “Need dietary accommodations?”", exact: true }).click();
+    await follow.getByRole("combobox", { name: "When the answer is", exact: true }).click();
+    await page.getByRole("option", { name: "Yes", exact: true }).click();
     await page.getByRole("status", { name: "Draft save status" }).getByText("All changes saved", { exact: true }).waitFor();
     await capture(page, "03-conditional-draft");
     await page.getByRole("button", { name: "Publish", exact: true }).click();
-    const link = page.getByRole("link", { name: "Open live form" });
+    const link = page.getByRole("link", { name: "Open the live form" });
     const publicUrl = await link.getAttribute("href");
     assert.ok(publicUrl?.startsWith(origin + "/f/"));
     await capture(page, "04-published-share");
@@ -124,12 +123,12 @@ async function main() {
     await add("Number");
     const nights = blocks.nth(3);
     await nights.getByLabel("Question", { exact: true }).fill("Nights");
-    const limits = nights.locator("summary").filter({ hasText: /^Number limits/ });
+    const limits = nights.getByRole("button", { name: /^Limits/ });
     await limits.press("Enter");
-    await nights.getByLabel("Minimum", { exact: true }).fill("1");
-    assert.equal(await nights.getByLabel("Maximum", { exact: true }).inputValue(), "");
+    await nights.getByLabel("Smallest number", { exact: true }).fill("1");
+    assert.equal(await nights.getByLabel("Largest number", { exact: true }).inputValue(), "");
     await limits.press("Enter");
-    await limits.getByText("Minimum 1", { exact: true }).waitFor();
+    await limits.getByText("from 1", { exact: true }).waitFor();
     await add("Number");
     await blocks.nth(4).getByLabel("Question", { exact: true }).fill("Adjustment");
 

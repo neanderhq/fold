@@ -10,6 +10,10 @@ export * from "./auth-schema";
 export const workspaces = pgTable("workspaces", {
   id: uuid("id").defaultRandom().primaryKey(),
   ownerId: text("owner_id").notNull().unique().references(() => user.id, { onDelete: "cascade" }),
+  // Left empty until the owner names the company: the app then shows its own wording.
+  name: text("name"),
+  logo: text("logo"),
+  timeZone: text("time_zone"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -17,6 +21,8 @@ export const forms = pgTable("forms", {
   id: uuid("id").defaultRandom().primaryKey(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   draft: jsonb("draft").$type<FormSchema>().notNull(),
+  // What the owner typed while a question is still incomplete. "draft" keeps the last complete version.
+  unfinished: jsonb("unfinished").$type<FormSchema>(),
   published: jsonb("published").$type<FormSchema>(),
   isPublished: boolean("is_published").default(false).notNull(),
   archived: boolean("archived").default(false).notNull(),
@@ -26,6 +32,14 @@ export const forms = pgTable("forms", {
   index("forms_workspace_idx").on(table.workspaceId),
   check("published_schema_required", sql`not ${table.isPublished} or ${table.published} is not null`),
 ]);
+
+// The logos chosen as files. A form's draft and published version each name theirs by its hash, so a new one stays private until it is published.
+export const formLogos = pgTable("form_logos", {
+  formId: uuid("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),
+  hash: text("hash").notNull(),
+  picture: text("picture").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [primaryKey({ columns: [table.formId, table.hash] })]);
 
 export const responses = pgTable("responses", {
   id: uuid("id").defaultRandom().primaryKey(),

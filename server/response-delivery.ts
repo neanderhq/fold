@@ -14,7 +14,8 @@ import { consumeRateLimit } from "./recovery-rate-limit";
 
 const mailWindow = 60 * 60_000;
 const retryWindow = 23 * mailWindow;
-const workspaceSubmissionsPerMinute = 600;
+const workspaceSubmissionsPerMinute = 1200;
+const alertsPerHour = 20;
 
 async function currentOwnerEmail(db: FoldTransaction, workspaceId: string) {
   const [owner] = await db.select({ email: user.email }).from(workspaces)
@@ -32,7 +33,7 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
   const accepting = and(eq(forms.id, formId), eq(forms.isPublished, true), eq(forms.archived, false));
   const configured = Number(process.env.FOLD_FORM_SUBMISSIONS_PER_MINUTE);
   const perForm = Number.isInteger(configured) && configured > 0 && configured <= workspaceSubmissionsPerMinute
-    ? configured : 60;
+    ? configured : 600;
 
   return database.transaction(async db => {
     const [form] = await db.select().from(forms)
@@ -43,9 +44,9 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
     }
     const answers = parseAnswers(suppliedAnswers, form.published);
     const formBudget = await consumeRateLimit(`public-submission:form:${form.id}`, { window: 60, max: perForm }, db);
-    if (!formBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
+    if (!formBudget.allowed) throw new HttpError(429, "Many people are answering right now. Your answers are kept. Try again in a moment.", "busy");
     const workspaceBudget = await consumeRateLimit(`public-submission:workspace:${form.workspaceId}`, { window: 60, max: workspaceSubmissionsPerMinute }, db);
-    if (!workspaceBudget.allowed) throw new HttpError(429, "Too many submissions. Please try again shortly.");
+    if (!workspaceBudget.allowed) throw new HttpError(429, "Many people are answering right now. Your answers are kept. Try again in a moment.", "busy");
 
     const [response] = await db.insert(responses).values({ formId, answers, schemaSnapshot: form.published }).returning({ id: responses.id });
     const [settings] = await db.select().from(responseSettings).where(eq(responseSettings.formId, formId));
@@ -53,8 +54,10 @@ export async function recordPublicResponse(formId: string, suppliedAnswers: unkn
     if (settings?.alert.enabled) {
       const email = await currentOwnerEmail(db, form.workspaceId);
       if (alertsEnabled(settings.alert, email)) {
-        const message = responseAlertMessage(formId, response.id, email);
-        if (message && (await consumeRateLimit(`public-submission:alerts:${form.workspaceId}`, { window: 3600, max: 20 }, db)).allowed) {
+        // One more after the last single alert says that the next ones arrive without an email.
+        const { count, allowed } = await consumeRateLimit(`public-submission:alerts:${form.workspaceId}`, { window: 3600, max: alertsPerHour + 1 }, db);
+        const message = allowed && responseAlertMessage({ id: formId, title: form.published.title }, response.id, email, count > alertsPerHour);
+        if (message) {
           const mailKey = "fold-response-alert-" + response.id;
           await queueMail(db, mailKey, message, new Date(Date.now() + mailWindow), { responseId: response.id });
           await db.insert(responseDeliveries).values({ formId, responseId: response.id, kind: "alert", mailKey });
@@ -106,18 +109,18 @@ export function recentDeliveries(formId: string) {
 }
 
 const alertDetails: Partial<Record<MailJobState, string>> = {
-  queued: "Neander queued this alert. The mail provider has not confirmed acceptance.",
-  uncertain: "Mail acceptance is unconfirmed. Neander may try again, which can result in two copies.",
-  rejected: "The mail provider rejected this alert. Fix the issue before choosing Retry delivery.",
-  expired: "The send window closed. You can still open the saved response.",
-  conflict: "The mail service reported a conflicting request. Neander Form Builder will not submit it again.",
-  unconfirmed: "Neander Form Builder could not confirm that Neander saved this request. Check its status before trying again.",
+  queued: "The email is waiting to go out.",
+  uncertain: "It may be tried again, so it can arrive twice.",
+  rejected: "The email service refused it.",
+  expired: "The response itself is saved.",
+  conflict: "It will not be sent again.",
+  unconfirmed: "The email service did not answer.",
 };
 
 const cancellationDetails: Partial<Record<MailJobState, string>> = {
-  queued: "Neander still reports this alert as queued. Check send status to try cancellation again.",
-  unconfirmed: "Neander Form Builder could not confirm cancellation or that Neander saved this alert. Check send status again.",
-  rejected: "The mail provider rejected this alert. Neander Form Builder won’t retry it after opt-out.",
+  queued: "It may still go out. Check again to stop it.",
+  unconfirmed: "It may still go out. Check again to stop it.",
+  rejected: "The email service refused it. Alerts are off, so it is not sent again.",
 };
 
 function alertOutcome(state: MailJobState, cancelling = false) {

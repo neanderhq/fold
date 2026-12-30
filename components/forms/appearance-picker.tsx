@@ -1,10 +1,12 @@
 import { Check } from "lucide-react";
-import { appearances, type FormSchema } from "@/lib/form-schema";
+import { appearances } from "@/lib/form-schema";
 
-const labels = { classic: { name: "Classic", detail: "Neutral · System font" }, paper: { name: "Paper", detail: "Warm ink · Georgia" }, meadow: { name: "Meadow", detail: "Calm green · System font" } };
+const labels = { classic: { name: "Classic", detail: "Black on white" }, paper: { name: "Paper", detail: "Warm, with book letters" }, meadow: { name: "Meadow", detail: "Calm green" } };
 
-export function AppearancePicker({ value, onChange, disabled }: { value: FormSchema["appearance"]; onChange: (value: FormSchema["appearance"]) => void; disabled: boolean }) {
-  return <fieldset><legend className="mb-3 text-sm font-medium">Form appearance</legend><div className="fold-appearance-options">{appearances.map(appearance => <button key={appearance} type="button" className="fold-appearance-option fold-form-surface" data-form-appearance={appearance} aria-describedby={`appearance-${appearance}-detail`} aria-pressed={(value ?? "classic") === appearance} disabled={disabled} onClick={() => onChange(appearance)}>
-    <span className="fold-appearance-sample" aria-hidden="true">Aa<span />{(value ?? "classic") === appearance && <Check />}</span><strong>{labels[appearance].name}</strong><span id={`appearance-${appearance}-detail`} aria-hidden="true">{labels[appearance].detail}</span>
-  </button>)}</div><p className="mt-3 text-xs text-muted-foreground">Preview updates here. Republish to apply changes to your live form.</p></fieldset>;
+export function AppearancePicker({ value = "classic", onChange, disabled }: { value?: typeof appearances[number]; onChange: (value: typeof appearances[number]) => void; disabled: boolean }) {
+  return <fieldset disabled={disabled} className="fold-appearance-options"><legend className="sr-only">Style</legend>{appearances.map(appearance => <label key={appearance} className="fold-appearance-option">
+    <input type="radio" name="appearance" className="sr-only" value={appearance} checked={value === appearance} aria-describedby={`appearance-${appearance}`} onChange={() => onChange(appearance)} />
+    <span className="fold-appearance-sample fold-form-surface" data-form-appearance={appearance} aria-hidden="true">Aa<span /></span>
+    <strong>{labels[appearance].name}{value === appearance && <Check aria-hidden="true" />}</strong><span id={`appearance-${appearance}`}>{labels[appearance].detail}</span>
+  </label>)}</fieldset>;
 }

@@ -79,43 +79,24 @@ async function gallery(browser) {
     }, { keepFocus, settlePaint });
     await page.screenshot({path:'.neander/screenshots/'+name+'.png',animations:'disabled',caret:'hide'});
   }
-  // The shell fetches the owner profile independently of the page content.
-  const owner = page.getByRole('button', { name: 'AM Account menu for Alex Morgan', exact: true });
   await page.goto('/');
-  await page.getByLabel('Email',{exact:true}).fill('owner@fold.test');
-  await page.getByLabel('Password',{exact:true}).fill(env.DEMO_PASSWORD);
-  await page.getByRole('button',{name:'Log in',exact:true}).click();
-  await owner.waitFor();
-  const activeForms = page.getByRole('tabpanel', { name: 'Active forms', exact: true });
+  await page.getByLabel('Email address',{exact:true}).fill('owner@fold.test');
+  await page.getByRole('textbox',{name:'Password',exact:true}).fill(env.DEMO_PASSWORD);
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  const list = page.getByRole('table');
   for (const title of ['Project enquiry', 'Workshop registration', 'Customer feedback']) {
-    await activeForms.getByRole('heading', { name: title, exact: true }).waitFor();
+    await list.getByRole('link', { name: title, exact: true }).waitFor();
   }
-  // Let the full card grid paint after fonts load and focus leaves the sign-in flow.
-  await capture('cover', activeForms, { settlePaint: true });
+  // Let the full list paint after fonts load and focus leaves the sign-in flow.
+  await capture('cover', list, { settlePaint: true });
   await page.getByRole('button',{name:'New form',exact:true}).click();
-  await capture('start-form',page.getByRole('dialog',{name:'Start your next form'}));
-  await page.goto('/forms/'+feedback);
-  // Activate without hovering the tab. Wait for its icon's final paint after blur.
-  const settingsTab = page.getByRole('tab', { name: 'Settings', exact: true });
-  await settingsTab.press('Enter');
-  await owner.waitFor();
-  const settings = page.getByRole('tabpanel', { name: 'Settings', exact: true });
-  await settings.getByRole('button', { name: 'Classic', exact: true, pressed: true }).waitFor();
-  await page.getByRole('region', { name: 'Draft preview', exact: true })
-    .getByRole('heading', { name: 'Customer feedback', exact: true }).waitFor();
-  await settingsTab.evaluate(async tab => {
-    tab.blur();
-    await Promise.all(tab.getAnimations({ subtree: true }).map(animation => animation.finished));
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
-  await capture('appearance', settings.getByRole('button', { name: 'Meadow', exact: true }));
+  await capture('start-form',page.getByRole('dialog').getByRole('heading',{name:'New form',exact:true}));
+  await page.goto('/forms/'+feedback+'/settings');
+  await capture('appearance', page.getByRole('radio', { name: /^Meadow/ }), { settlePaint: true });
   await page.goto('/forms/'+feedback+'/responses');
-  await owner.waitFor();
-  await page.getByRole('navigation', { name: 'Breadcrumb', exact: true })
-    .getByRole('link', { name: 'Customer feedback', exact: true }).waitFor();
-  await capture('responses',page.getByText('3 responses',{exact:true}));
+  await capture('responses',page.getByText('3 responses',{exact:true}), { settlePaint: true });
   await page.getByRole('tab',{name:'Summary',exact:true}).click();
-  await capture('summary',page.getByRole('region',{name:'Answer summaries'}).getByText('Clarity',{exact:true}));
+  await capture('summary',page.getByRole('region',{name:'Summary of answers'}).getByText('Clarity',{exact:true}));
   await page.goto('/f/'+registration);
   const workshop = page.getByRole('combobox', { name: 'Workshop', exact: true });
   const followUp = page.getByRole('textbox', { name: /^What would you like to prototype\?/ });

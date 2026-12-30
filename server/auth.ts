@@ -63,7 +63,7 @@ export async function authenticate(email: string, password: string, name: string
   if (migrating) {
     const [credential] = await db.select({ password: account.password }).from(account)
       .where(and(eq(account.userId, prior.id), eq(account.providerId, "credential")));
-    if (!credential?.password || !await verifyPassword({ hash: credential.password, password })) throw new HttpError(401, "Email or password is incorrect.");
+    if (!credential?.password || !await verifyPassword({ hash: credential.password, password })) throw new HttpError(401, "Email or password is incorrect. Check both and try again.");
   }
   const credentials = { email, password, returnSecureToken: true };
   let tokens;
@@ -108,4 +108,27 @@ export async function authenticate(email: string, password: string, name: string
   const response = NextResponse.json({ user: ownerView(profile) }, { headers: { "Cache-Control": "no-store" } });
   response.cookies.set(cookieName, token, cookieOptions(sessionLifetime));
   return response;
+}
+
+/** Every session ends, and this device gets a new one. */
+export async function changePassword(owner: { id: string; email: string }, current: string, next: string) {
+  const db = getDb();
+  const [profile] = await db.select({ nativeUid: user.nativeUid }).from(user).where(eq(user.id, owner.id));
+  if (!profile?.nativeUid) throw new HttpError(503, "Your password can’t be changed right now. Try again shortly.");
+  let known;
+  try { known = await identityRequest("signInWithPassword", { email: owner.email, password: current, returnSecureToken: true }); }
+  catch (error) {
+    // Not a 401: that would say the session has ended.
+    if (error instanceof HttpError && error.status === 401) throw new HttpError(400, "Your current password is not right. Check it and try again.");
+    throw error;
+  }
+  if (known.localId !== profile.nativeUid) throw new HttpError(400, "Your current password is not right. Check it and try again.");
+  try { await tenantAuth().updateUser(profile.nativeUid, { password: next }); }
+  catch (error) {
+    if (/password/.test((error as { code?: string }).code ?? "")) throw new HttpError(400, "Choose a stronger password.");
+    throw new HttpError(503, "Your password was not changed. Try again shortly.");
+  }
+  await db.delete(session).where(eq(session.userId, owner.id));
+  try { return await authenticate(owner.email, next, null); }
+  catch { throw new HttpError(503, "Your password was changed. Sign in again with the new one."); }
 }

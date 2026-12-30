@@ -109,8 +109,12 @@ test("public submission and alert budgets", async t => {
     assert.equal((await submit(second)).status, 201);
     await assertTotals(second, 1, 1, 1);
     assert.equal((await submit(second)).status, 201);
-    await assertTotals(first, 19, 19, 19);
-    await assertTotals(second, 2, 2, 1);
+    // The 21st alert says that more responses are coming in; after it, they arrive without one.
+    await assertTotals(second, 2, 2, 2);
+    assert.equal((await submit(first)).status, 201);
+    await assertTotals(first, 20, 20, 19);
+    const { rows: messages } = await pool.query("SELECT payload FROM mail_jobs JOIN responses ON responses.id = mail_jobs.response_id WHERE responses.form_id = $1", [second]);
+    assert.equal(messages.length, 2);
     assert.equal((await submit(separate)).status, 201);
     await assertTotals(separate, 1, 1, 1);
   });
@@ -130,7 +134,7 @@ test("public submission and alert budgets", async t => {
     // Leave two slots in the live window of this test's disposable database.
     await pool.query(`
       INSERT INTO verification (id, identifier, value, expires_at)
-      VALUES ($1, $1, '598', timezone('UTC', CURRENT_TIMESTAMP) + INTERVAL '1 minute')
+      VALUES ($1, $1, '1198', timezone('UTC', CURRENT_TIMESTAMP) + INTERVAL '1 minute')
       ON CONFLICT (id) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
     `, [key]);
 

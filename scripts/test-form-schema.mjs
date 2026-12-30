@@ -7,7 +7,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   if (specifier.startsWith(".") && context.parentURL?.includes("/lib/") && !specifier.endsWith(".ts")) return nextResolve(new URL(`${specifier}.ts`, context.parentURL).href, context);
   return nextResolve(specifier, context);
 } });
-const { parseSchema, parseAnswers, answerErrors, blocksOf, pagesOf, fieldTypes, appearances } = await import("../lib/form-schema.ts");
+const { logoAddress, parseSchema, parseAnswers, answerErrors, blocksOf, pagesOf, fieldTypes, appearances } = await import("../lib/form-schema.ts");
 const { csvCell, responseCsv } = await import("../lib/response-csv.ts");
 const { formStarters, starterDraft } = await import("../lib/form-starters.ts");
 const { formatQuestionSummary } = await import("../lib/response-summary.ts");
@@ -54,7 +54,7 @@ test("page breaks preserve block IDs and whole-form validation", () => {
   const firstPageAnswers = { [name.id]: "Alex" };
   assert.deepEqual(answerErrors(firstPageAnswers, form, pagesOf(form)[0]), {});
   assert.throws(() => parseAnswers(firstPageAnswers, form));
-  assert.throws(() => parseSchema({ ...form, blocks: [{ ...name, startsPage: true }, email] }), /after the first/);
+  assert.throws(() => parseSchema({ ...form, blocks: [{ ...name, startsPage: true }, email] }), /second question or later/);
   assert.throws(() => parseSchema({ ...form, blocks: [name, { ...email, startsPage: "true" }] }), /Start a new page/);
   assert.deepEqual(parseAnswers({ ...firstPageAnswers, [email.id]: "alex@example.invalid" }, form), {
     ...firstPageAnswers, [email.id]: "alex@example.invalid",
@@ -69,8 +69,9 @@ test("all block types, unique IDs, content-only/configuration rejection", () => 
 });
 test("safe logo configuration and unknown keys", () => {
   const form = schema(field("email"));
-  for (const logoUrl of ["javascript:alert(1)", "data:image/svg+xml,anything", "http://example.com/image.png", "https://a:b@example.com/logo", "https://example.com:444/logo"]) assert.throws(() => parseSchema({ ...form, logoUrl }));
+  for (const logoUrl of ["javascript:alert(1)", "data:image/svg+xml,anything", "http://example.com/image.png", "https://a:b@example.com/logo", "https://example.com:444/logo", "/logo.png", "/api/public/forms/0f3b8a52-7c1d-4e6f-9a2b-3c4d5e6f7a8b/logo/short"]) assert.throws(() => parseSchema({ ...form, logoUrl }));
   assert.doesNotThrow(() => parseSchema({ ...form, logoUrl: "https://example.com/logo.png", confirmation: "Thanks!" }));
+  assert.doesNotThrow(() => parseSchema({ ...form, logoUrl: logoAddress("0f3b8a52-7c1d-4e6f-9a2b-3c4d5e6f7a8b", "a".repeat(64)) }));
   assert.throws(() => parseSchema({ ...form, ownerId: "injected" }));
 });
 test("spreadsheet-safe CSV: escaping, all versions of historical labels", () => {

@@ -1,166 +1,178 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, Check, CircleDot, LoaderCircle, Monitor, Plus, Save, Send, Settings2, Smartphone } from "lucide-react";
-import { api } from "@/lib/api-client";
-import type { SavedForm } from "@/lib/form-types";
-import { blocksOf, followUpControllers, isChoice, isContent, parseAnswers, type Answers, type FieldType, type FormBlock, type FormSchema } from "@/lib/form-schema";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
+import { usePathname, useRouter } from "next/navigation";
+import { Monitor, Plus, Smartphone } from "lucide-react";
+import { blocksOf, followUpControllers, isChoice, isContent, parseAnswers, parseSchema, safeLogo, type Answers, type DraftIssue, type FieldType, type FormBlock, type FormSchema } from "@/lib/form-schema";
+import { messageOf } from "@/lib/api-client";
+import { SlideMark } from "@/components/house/motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ErrorNotice, FormNav, Loading, OwnerShell } from "./shared";
+import { toast } from "@/components/workspace/toast";
+import { Loading } from "./shared";
 import { FormBody, FormConfirmation } from "./form-body";
 import { BlockPicker } from "./block-picker";
+import { LoadProblem, useForm } from "./form-context";
+import { FormSettings, type PreviewPage } from "./form-settings";
+import { FormToolbar } from "./form-toolbar";
 import { QuestionCard } from "./question-card";
-import { ShareDialog } from "./share-dialog";
-import { sameDraft, useFormDraft } from "./use-form-draft";
-import { AppearancePicker } from "./appearance-picker";
+import { useCardDrag } from "./use-card-drag";
 
-export function Editor({ id }: { id: string }) {
-  const { form, setForm, draft, updateDraft, dirty, saving, save, saveError, loadError, issue, validatedDraft, confirmLeave } = useFormDraft(id);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [origin, setOrigin] = useState("");
+/** Questions or settings on the left, always the same preview on the right. The address says which of the two is open. */
+export function Editor() {
+  const { form, draft, updateDraft, loadError, issues, busy, setError, remembered } = useForm();
+  const router = useRouter();
+  const settings = usePathname().endsWith("/settings");
   const [picker, setPicker] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const [reviewingRequired, setReviewingRequired] = useState(false);
   const [preview, setPreview] = useState<"desktop" | "mobile">("desktop");
   const [selected, setSelected] = useState<string | null>(null);
-  const [dragged, setDragged] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [mobileView, setMobileView] = useState<"edit" | "preview">("edit");
-  const [previewSuccess, setPreviewSuccess] = useState(false);
+  const [previewPage, setPreviewPage] = useState<PreviewPage>("form");
+  const [round, setRound] = useState(0);
+  const [moved, setMoved] = useState("");
   const [previewAnswers, setPreviewAnswers] = useState<Answers>({});
   const [previewNotice, setPreviewNotice] = useState("");
-  useEffect(() => { setOrigin(window.location.origin); }, []);
-  useEffect(() => { if (form) setSelected(blocksOf(form.draft)[0]?.id ?? null); }, [form?.id]);
-  const unpublishedChanges = Boolean(form?.isPublished && !sameDraft(draft, form.published));
-  const blocks = draft ? blocksOf(draft) : [];
-  const publishedRequiredIds = new Set(form?.isPublished && form.published
-    ? blocksOf(form.published).filter(block => !isContent(block) && block.required).map(block => block.id)
-    : []);
-  const newlyRequired = form?.isPublished
-    ? blocksOf(form.draft).filter(block => !isContent(block) && block.required && !publishedRequiredIds.has(block.id))
-    : [];
-  const previewState = { schema: validatedDraft, error: issue };
-  const saveStatus = saving ? "Saving…" : saveError ? "Save failed" : dirty ? issue ? "Finish editing to save" : "Unsaved changes" : "All changes saved";
+  const [pointed, setPointed] = useState<DraftIssue | null>(null);
+  const formId = form?.id;
+  useEffect(() => { if (formId && draft) setSelected(now => now ?? blocksOf(draft)[0]?.id ?? null); }, [formId]);
+  useEffect(() => {
+    // The other half opens first.
+    if (!pointed || (pointed.field === "logo") !== settings) return;
+    const field = pointed.blockId ? document.querySelector<HTMLElement>(`[data-block-id="${pointed.blockId}"] textarea`)
+      : settings ? document.querySelector<HTMLElement>(".fold-form-settings [data-picture-button]") : document.getElementById("title");
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    setPointed(null);
+  }, [pointed, settings]);
+  // Each half keeps its place in the page. The preview beside it has a place of its own.
+  const places = useRef({ questions: 0, settings: 0 }), side = settings ? "settings" : "questions";
+  useEffect(() => {
+    const keep = () => { places.current[side] = window.scrollY; };
+    window.addEventListener("scroll", keep, { passive: true });
+    return () => window.removeEventListener("scroll", keep);
+  }, [side]);
+  const before = useRef(side);
+  useLayoutEffect(() => {
+    if (before.current === side) return;
+    before.current = side;
+    window.scrollTo({ top: places.current[side], behavior: "instant" });
+    if (side === "questions") setPreviewPage("form");
+  }, [side]);
 
-  function edit(next: FormSchema) {
-    updateDraft(next); setPreviewSuccess(false); setPreviewNotice(""); setError(""); setNotice("");
-  }
-  function changeBlocks(next: FormBlock[]) {
-    if (!draft) return;
-    const { question: _question, ...rest } = draft;
+  // The preview keeps showing the last complete version while a question is being written.
+  const complete = useMemo(() => { try { return draft && parseSchema(draft); } catch { return null; } }, [draft]);
+  const lastComplete = useRef<FormSchema | null>(null);
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
+  if (complete) lastComplete.current = complete;
+  const last = complete ?? lastComplete.current ?? form?.draft ?? null;
+  // Name, look and texts are live even while a question is unfinished.
+  const shown: FormSchema | null = last && draft && { ...last, title: draft.title.trim() || last.title, description: draft.description?.trim(), confirmation: draft.confirmation?.trim(), appearance: draft.appearance,
+    logoUrl: safeLogo(draft.logoUrl ?? "") ? draft.logoUrl : last.logoUrl };
+  const { list, drag, begin, cancel } = useCardDrag((_id, from, to) => {
+    const old = blocksOf(latestDraft.current!);
+    move(from, to);
+    toast(`${isContent(old[from]) ? "Text" : "Question"} moved to place ${to + 1}`, { label: "Undo", run: () => {
+      // The old order for what is still there. Later edits and new questions stay.
+      const now = latestDraft.current!, all = blocksOf(now);
+      const next = old.flatMap((item): FormBlock[] => { const block = all.find(other => other.id === item.id); return block ? [{ ...block, startsPage: item.startsPage }] : []; });
+      all.forEach((block, index) => { if (!old.some(item => item.id === block.id)) next.splice(Math.min(index, next.length), 0, block); });
+      changeBlocks(next, now);
+    } });
+  });
+  useEffect(() => { if (busy || settings) cancel(); }, [busy, settings, cancel]);
+  if (!form || !draft) return loadError ? <LoadProblem /> : <Loading title={settings ? "Form settings" : "Edit form"} />;
+  const blocks = blocksOf(draft), shownBlocks = shown ? blocksOf(shown) : [];
+
+  function edit(next: FormSchema) { updateDraft(next); setPreviewPage("form"); setPreviewNotice(""); setError(""); }
+  function changeBlocks(next: FormBlock[], from = draft!) {
+    const { question: _question, ...rest } = from;
     const [first, ...remaining] = next;
-    const normalized = first?.startsPage ? [{ ...first, startsPage: undefined }, ...remaining] : next;
-    edit({ ...rest, blocks: normalized }); setPreviewAnswers({});
+    edit({ ...rest, blocks: first?.startsPage ? [{ ...first, startsPage: undefined }, ...remaining] : next });
+    setPreviewAnswers({});
   }
-  function move(from: number, to: number) {
-    const next = [...blocks]; const [block] = next.splice(from, 1); next.splice(to, 0, block); changeBlocks(next);
-  }
+  function move(from: number, to: number) { const next = [...blocks]; const [block] = next.splice(from, 1); next.splice(to, 0, block); changeBlocks(next); }
   function addBlock(type: FieldType) {
-    const block: FormBlock = { id: crypto.randomUUID(), type, label: ["heading", "description"].includes(type) ? "Your content" : "Your question",
-      required: !["heading", "description"].includes(type), ...(isChoice(type) ? { options: ["Option 1", "Option 2"] } : {}), ...(type === "rating" ? { min: 1, max: 5 } : {}) };
+    const content = type === "heading" || type === "description";
+    const block: FormBlock = { id: crypto.randomUUID(), type, label: content ? "Your text" : "Your question", required: !content,
+      ...(isChoice(type) ? { options: ["Option 1", "Option 2"] } : {}), ...(type === "rating" ? { min: 1, max: 5 } : {}) };
     changeBlocks([...blocks, block]); setSelected(block.id);
   }
   function duplicate(index: number) {
     const block = { ...blocks[index], id: crypto.randomUUID(), startsPage: undefined, ...(blocks[index].options ? { options: [...blocks[index].options!] } : {}) };
     const next = [...blocks]; next.splice(index + 1, 0, block); changeBlocks(next); setSelected(block.id);
   }
-  async function action(operation: "publish" | "unpublish") {
-    if (!form || busy || saving || (operation === "publish" && (dirty || form.archived))) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const body = operation === "publish" ? { expectedUpdatedAt: form.updatedAt } : {};
-      const saved = await api<SavedForm>(`/api/forms/${id}/${operation}`, "POST", body);
-      setForm(saved);
-      setNotice(operation === "publish" ? "Published. Your link is ready to share." : "Unpublished. New responses are now blocked.");
-      if (operation === "publish") setSharing(true);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update publication."); }
-    finally { setBusy(false); }
+  function remove(index: number) {
+    const block = blocks[index], after = blocks[index + 1]?.id;
+    changeBlocks(blocks.filter(item => item.id !== block.id));
+    setSelected(after ?? blocks[index - 1]?.id ?? null);
+    toast(`${isContent(block) ? "Text" : "Question"} deleted`, { label: "Undo", run: () => {
+      // Back to its old place in the form as it is now, so later edits stay.
+      const now = latestDraft.current!, list = blocksOf(now);
+      if (list.some(item => item.id === block.id)) return;
+      const place = after ? list.findIndex(item => item.id === after) : -1;
+      const next = [...list]; next.splice(place < 0 ? Math.min(index, list.length) : place, 0, block);
+      changeBlocks(next, now); setSelected(block.id);
+    } });
   }
+  const showIssue = (issue: DraftIssue) => {
+    setMobileView("edit");
+    if ((issue.field === "logo") !== settings) router.push(`/forms/${form.id}${settings ? "" : "/settings"}`, { scroll: false });
+    if (issue.blockId) setSelected(issue.blockId);
+    setPointed(issue);
+  };
 
-  const toolbar = form && draft ? <>
-    <div className="fold-save-status" role="status" aria-label="Draft save status" data-save-state={saveError ? "error" : saving ? "saving" : dirty ? "unsaved" : "saved"}>
-      {saving ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : saveError ? <AlertCircle className="size-3.5" aria-hidden="true" /> : dirty ? <CircleDot className="size-3.5" aria-hidden="true" /> : <Check className="size-3.5" aria-hidden="true" />}<span>{saveStatus}</span>
-    </div>
-    <div className="fold-save-actions">
-      <Button variant="ghost" aria-label={saveError ? "Retry save" : "Save draft"} disabled={busy || saving || !dirty} onClick={() => { if (issue) setError(issue); else void save(); }}><Save /><span className="fold-action-label">{saveError ? "Retry save" : "Save draft"}</span></Button>
-      <ShareDialog form={form} origin={origin} busy={busy || saving} open={sharing} onOpenChange={setSharing} onUnpublish={() => void action("unpublish")} />
-      <AlertDialog open={reviewingRequired} onOpenChange={setReviewingRequired}>
-        <AlertDialogTrigger asChild>
-          <Button disabled={busy || saving || dirty || form.archived} title={dirty ? "Your draft must finish saving before publishing" : undefined} onClick={event => {
-            if (newlyRequired.length) return;
-            event.preventDefault();
-            void action("publish");
-          }}><Send />{busy ? "Publishing…" : form.isPublished ? "Republish" : "Publish"}</Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Review newly required questions</AlertDialogTitle>
-            <AlertDialogDescription>After you republish, respondents must answer these questions when they appear. To change their Required settings, return to editing.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <ul className="max-h-[35dvh] list-disc space-y-1 overflow-y-auto break-words pl-5 text-sm">
-            {newlyRequired.map(block => <li key={block.id}>{block.label}</li>)}
-          </ul>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Back to editing</AlertDialogCancel>
-            <AlertDialogAction disabled={busy || saving || dirty} onClick={() => void action("publish")}>Confirm republish</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </div>
-  </> : undefined;
+  const halves = (place: "bar" | "pane") => <div role="group" aria-label="Builder view" data-slide-track="" data-place={place} className="fold-form-tabs fold-halves">
+    <SlideMark className="rounded-md bg-[var(--segment-active)] shadow-sm" />
+    {[{ label: "Questions", href: `/forms/${form.id}`, on: !settings }, { label: "Settings", href: `/forms/${form.id}/settings`, on: settings }].map(half =>
+      <Link key={half.label} href={half.href} prefetch scroll={false} aria-current={half.on && (place === "pane" || mobileView === "edit") ? "page" : undefined} onClick={() => setMobileView("edit")}>{half.label}</Link>)}
+    {place === "bar" && <button type="button" aria-pressed={mobileView === "preview"} onClick={() => setMobileView("preview")}>Preview</button>}
+  </div>;
 
-  return <OwnerShell wide confirmLeave={confirmLeave} navigation={<FormNav id={id} active="editor" title={draft?.title} confirmLeave={confirmLeave} />} toolbar={toolbar}>
-    {(error || loadError || saveError) && <div className="px-5 pt-5"><ErrorNotice message={error || loadError || `Draft not saved: ${saveError} Your edits are still here. Use Retry save.`} /></div>}
-    {!form || !draft ? loadError ? <Link href="/" className="p-5 text-primary underline">Back to your workspace</Link> : <Loading /> : <>
-      {notice && <p role="status" className="fold-notice">{notice}</p>}
-      <div className="fold-mobile-switch" role="group" aria-label="Builder view"><Button variant={mobileView === "edit" ? "secondary" : "ghost"} aria-pressed={mobileView === "edit"} onClick={() => setMobileView("edit")}>Edit</Button><Button variant={mobileView === "preview" ? "secondary" : "ghost"} aria-pressed={mobileView === "preview"} onClick={() => setMobileView("preview")}>Preview</Button></div>
-      <div className="fold-split" data-view={mobileView}>
-        <section aria-label="Form editor" className="fold-edit-pane">
-          <div className="fold-editor-intro"><h1 className="sr-only">Edit form</h1><p className="fold-editor-eyebrow">{form.archived ? "Archived form" : form.isPublished ? "Published form" : "Draft form"}</p>
-            <Label htmlFor="title" className="sr-only">Form title</Label><Input id="title" value={draft.title} disabled={busy} maxLength={200} className="fold-title-input" onChange={event => edit({ ...draft, title: event.target.value })} />
-            <Label htmlFor="form-description" className="sr-only">Form description</Label><Textarea id="form-description" value={draft.description ?? ""} disabled={busy} maxLength={2000} placeholder="Add a description for your respondents…" className="fold-description-input" onChange={event => edit({ ...draft, description: event.target.value })} />
-            <p className="fold-draft-hint">{dirty && issue ? issue : unpublishedChanges ? "Your draft has changes. Republish when you’re ready to make them live." : "Drafts save automatically. You choose when to publish."}</p>
-          </div>
-          <Tabs defaultValue="questions" className="fold-editor-tabs">
-            <TabsList aria-label="Editor sections"><TabsTrigger value="questions" className="text-foreground/80">Questions <span className="fold-count">{blocks.filter(block => !isContent(block)).length}</span></TabsTrigger><TabsTrigger value="settings" className="text-foreground/80"><Settings2 />Settings</TabsTrigger></TabsList>
-            <TabsContent value="questions" className="space-y-3 pt-5">
-              <p id="fold-reorder-help" className="sr-only">Drag blocks to reorder, or open a block and use its Move up and Move down buttons.</p>
-              {blocks.map((block, index) => <QuestionCard key={block.id} block={block} controllers={followUpControllers(blocks, index)} index={index} count={blocks.length} expanded={selected === block.id} disabled={busy}
-                dropTarget={dropTarget === block.id} onSelect={() => setSelected(selected === block.id ? null : block.id)}
-                onChange={next => changeBlocks(blocks.map((item, position) => position === index ? next : item))}
-                onMove={direction => move(index, index + direction)} onDuplicate={() => duplicate(index)}
-                onDelete={() => { changeBlocks(blocks.filter(item => item.id !== block.id)); setSelected(blocks[index + 1]?.id ?? blocks[index - 1]?.id ?? null); }}
-                onDragStart={() => setDragged(block.id)} onDragEnd={() => { setDragged(null); setDropTarget(null); }}
-                onDragOver={() => { if (!dragged || dragged === block.id) return false; setDropTarget(block.id); return true; }}
-                onDrop={() => { const from = blocks.findIndex(item => item.id === dragged); if (from >= 0 && from !== index) move(from, index); setDragged(null); setDropTarget(null); }} />)}
-              <Button className="fold-add-block" variant="outline" disabled={busy || blocks.length >= 50} onClick={() => setPicker(true)}><Plus />Add block</Button>
-              <p className="fold-block-help">Choose from 12 question and content types. Drag to reorder or use the arrow buttons.</p>
-            </TabsContent>
-            <TabsContent value="settings" className="fold-form-settings">
-              <div><h2 className="text-base font-semibold tracking-normal">Make it yours</h2><p className="text-sm text-muted-foreground">Set the finishing touches for this form.</p><Link href={`/forms/${id}/integrations`} className="touch-target mt-2 inline-block text-sm text-primary underline underline-offset-4" onNavigate={event => { if (!confirmLeave()) event.preventDefault(); }}>Manage integrations</Link></div>
-              <AppearancePicker value={draft.appearance} disabled={busy} onChange={appearance => edit({ ...draft, appearance })} />
-              <div className="space-y-2"><Label htmlFor="logo">Logo URL (HTTPS)</Label><Input id="logo" type="url" disabled={busy} value={draft.logoUrl ?? ""} placeholder="https://example.com/logo.png" onChange={event => edit({ ...draft, logoUrl: event.target.value })} /><p className="text-xs text-muted-foreground">Use a trusted hosted image. The image host can see visitors’ IP addresses. Neander Form Builder sends no referrer and doesn’t fetch the image on its server.</p></div>
-              <div className="space-y-2"><Label htmlFor="confirmation">Confirmation message</Label><Textarea id="confirmation" maxLength={2000} disabled={busy} value={draft.confirmation ?? ""} placeholder="Your response has been saved." onChange={event => edit({ ...draft, confirmation: event.target.value })} /><p className="text-xs text-muted-foreground">Shown after a successful submission. Try it in the preview.</p></div>
-            </TabsContent>
-          </Tabs>
-        </section>
-        <section aria-label="Draft preview" className="fold-preview-pane">
-          <div className="fold-preview-toolbar"><div><p className="fold-editor-eyebrow">Respondent view</p><h2 className="text-base font-semibold tracking-normal">Live preview</h2></div><div className="fold-device-switch" role="group" aria-label="Preview device"><Button size="sm" variant={preview === "desktop" ? "secondary" : "ghost"} aria-pressed={preview === "desktop"} onClick={() => setPreview("desktop")}><Monitor />Desktop</Button><Button size="sm" variant={preview === "mobile" ? "secondary" : "ghost"} aria-pressed={preview === "mobile"} onClick={() => setPreview("mobile")}><Smartphone />Mobile</Button></div></div>
-          <p className="fold-preview-caption">Try your draft here. Test submissions never enter your responses.</p>
-          <div className={`fold-preview-sheet fold-form-surface ${preview === "mobile" ? "is-mobile" : ""}`} data-form-appearance={draft.appearance ?? "classic"}>
-            {previewState?.schema ? previewSuccess ? <><FormConfirmation schema={previewState.schema} preview /><Button variant="outline" onClick={() => { setPreviewSuccess(false); setPreviewNotice(""); }}>Back to form</Button></> : <FormBody key={blocks.map(block => block.id + (block.startsPage ? "+" : "")).join(",")} schema={previewState.schema} answers={previewAnswers} onChange={setPreviewAnswers} preview error={previewNotice} onComplete={() => { try { parseAnswers(previewAnswers, previewState.schema!); setPreviewNotice(""); setPreviewSuccess(true); } catch (cause) { setPreviewNotice(cause instanceof Error ? cause.message : "Invalid preview."); } }} /> : <ErrorNotice message={previewState?.error || "Fix the draft configuration to preview this form."} />}
-          </div>
-        </section>
-      </div>
-      <BlockPicker open={picker} onOpenChange={setPicker} onSelect={addBlock} />
-    </>}
-  </OwnerShell>;
+  return <div className="fold-builder">
+    <h1 className="sr-only">{settings ? "Form settings" : "Edit form"}</h1>
+    <FormToolbar showIssue={showIssue} />
+    {halves("bar")}
+    <div className="fold-split" data-view={mobileView}>
+      <section aria-label="Form editor" className="fold-edit-pane">
+        {halves("pane")}
+        {settings ? <FormSettings show={setPreviewPage} /> : <>
+        <div className="fold-editor-intro">
+          <Label htmlFor="title" className="sr-only">Form title</Label><Input id="title" value={draft.title} maxLength={200} placeholder="Name your form" className="fold-title-input" aria-invalid={!draft.title.trim() || undefined} onChange={event => edit({ ...draft, title: event.target.value })} />
+          <Label htmlFor="form-description" className="sr-only">Form description</Label><Textarea id="form-description" value={draft.description ?? ""} maxLength={2000} placeholder="Add a short introduction…" className="fold-description-input" onChange={event => edit({ ...draft, description: event.target.value })} />
+          {form.isPublished && form.published!.title !== draft.title.trim() && <p className="fold-draft-hint">Everyone outside still sees the name “{form.published!.title}”. Publish your changes to show the new one.</p>}
+        </div>
+        <p id="fold-reorder-help" className="sr-only">Drag questions to reorder them, or open one and use Move up and Move down.</p>
+        <p role="status" className="sr-only">{moved}</p>
+        <div className="fold-questions" ref={list}>
+          {blocks.map((block, index) => <QuestionCard key={block.id} block={block} controllers={followUpControllers(blocks, index)} index={index} count={blocks.length} expanded={selected === block.id} disabled={busy === "publish"}
+            issue={issues.find(issue => issue.blockId === block.id)?.message} remembered={remembered}
+            dragged={drag?.id === block.id} onGrab={event => begin(event, block.id)} onSelect={() => setSelected(selected === block.id ? null : block.id)}
+            onChange={next => changeBlocks(blocks.map(item => item.id === next.id ? next : item))}
+            onMove={direction => { move(index, index + direction); setMoved(`${isContent(block) ? "Text" : "Question"} moved to place ${index + direction + 1} of ${blocks.length}`); }} onDuplicate={() => duplicate(index)} onDelete={() => remove(index)} />)}
+          {drag && drag.from !== drag.to && <div className="fold-drop-line" aria-hidden="true" style={{ top: drag.line }} />}
+          {issues.filter(issue => !issue.blockId && !issue.field).map(issue => <p key={issue.message} role="status" className="fold-issue">{issue.message}</p>)}
+          <Button data-action="secondary" className="fold-add-block" variant="outline" disabled={blocks.length >= 50} onClick={() => setPicker(true)}><Plus aria-hidden="true" />Add question</Button>
+          {blocks.length >= 50 && <p className="text-sm text-muted-foreground">A form holds up to 50 questions and texts.</p>}
+        </div>
+        </>}
+      </section>
+      <section aria-label="Draft preview" className="fold-preview-pane">
+        <div className="fold-preview-toolbar"><div><h2 className="text-base font-semibold tracking-normal">Preview</h2><p className="fold-preview-caption">{complete ? "Try it here. Nothing is stored." : "Shows your last complete version."}</p></div>
+          <div className="fold-preview-switches">
+            <div className="fold-device-switch" role="group" aria-label="Preview page"><Button size="sm" variant="ghost" aria-pressed={previewPage === "form"} onClick={() => setPreviewPage("form")}>Form</Button><Button size="sm" variant="ghost" aria-pressed={previewPage === "thanks"} onClick={() => setPreviewPage("thanks")}>Thank-you page</Button></div>
+            <div className="fold-device-switch" role="group" aria-label="Preview device"><Button size="sm" variant="ghost" aria-pressed={preview === "desktop"} onClick={() => setPreview("desktop")}><Monitor aria-hidden="true" />Desktop</Button><Button size="sm" variant="ghost" aria-pressed={preview === "mobile"} onClick={() => setPreview("mobile")}><Smartphone aria-hidden="true" />Phone</Button></div>
+          </div></div>
+        <div className={`fold-preview-sheet fold-form-surface ${preview === "mobile" ? "is-mobile" : ""}`} data-form-appearance={draft.appearance ?? "classic"}>
+          {shown && previewPage === "thanks" && <><FormConfirmation schema={shown} preview /><Button variant="outline" onClick={() => { setPreviewPage("form"); setPreviewNotice(""); }}>Back to form</Button></>}
+          {/* It stays behind the thank-you page, so the page and the test answers are still there afterwards. */}
+          {shown && <div hidden={previewPage !== "form"}><FormBody key={`${round}:${shownBlocks.map(block => block.id + (block.startsPage ? "+" : "")).join(",")}`} schema={shown} answers={previewAnswers} onChange={setPreviewAnswers} preview error={previewNotice} onComplete={() => { try { parseAnswers(previewAnswers, shown); setPreviewNotice(""); setPreviewPage("thanks"); setRound(value => value + 1); } catch (cause) { setPreviewNotice(messageOf(cause)); } }} /></div>}
+        </div>
+      </section>
+    </div>
+    <BlockPicker open={picker} onOpenChange={setPicker} onSelect={addBlock} />
+  </div>;
 }
