@@ -12,6 +12,7 @@ const passed = name => console.log(`PASS ${name}`);
 async function json(response, status = 200) { assert.equal(response.status(), status, await response.text()); return response.json(); }
 // One small picture that is wider than high.
 const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwH4QZYAwAR8oH+Rq28akAAAAASUVORK5CYII=', 'base64');
+const another = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQSHgAAAIEAWFYJMtfAAAAAElFTkSuQmCC', 'base64');
 
 (async () => {
   const db = new Client({ connectionString: database }); await db.connect();
@@ -45,7 +46,7 @@ const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUl
     assert.equal((await owner.request.get(photo)).headers()['content-type'], 'image/jpeg'); await json(await stranger.request.get(photo), 404); await json(await out.request.get(photo), 401);
     await page.getByText('Picture saved.', { exact: true }).waitFor({ state: 'attached' });
     const change = page.getByRole('button', { name: 'Change picture' }); await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Change picture');
-    await page.keyboard.press('Enter'); await choose(() => page.getByRole('menuitem', { name: 'Choose another' }).press('Enter'), picture);
+    await page.keyboard.press('Enter'); await choose(() => page.getByRole('menuitem', { name: 'Choose another' }).press('Enter'), another);
     await page.waitForFunction(before => { const now = document.querySelector('#app-sidebar img[src*="/api/me/picture"]')?.getAttribute('src'); return now && now !== before; }, photo);
     await page.reload(); await face.waitFor(); await change.click(); await page.keyboard.press('Escape'); await page.getByRole('menu').waitFor({ state: 'detached' });
     await pictureMenu('picture', 'Remove picture'); await face.waitFor({ state: 'detached' }); await add.waitFor();
