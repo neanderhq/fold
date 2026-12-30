@@ -34,7 +34,7 @@ function Drawer({ response, problem, zone, titleOf, close, previous, next, onDel
       <Button data-action="secondary" variant="outline" disabled={!next} onClick={next}>Next<ChevronRight aria-hidden="true" /></Button>
     </span>
   </div>}>
-    {problem ? <ErrorNotice message={problem} /> : !response ? <Loading /> : <div key={response.id} className="grid gap-5">
+    {problem ? <ErrorNotice message={problem} /> : !response ? <Loading label="Loading response…" size="small" /> : <div key={response.id} className="grid gap-5">
       <p className="text-sm text-muted-foreground">Sent <time dateTime={response.createdAt}>{exactDate(response.createdAt, zone)}</time></p>
       <dl className="fold-answers">{blocksOf(response.schemaSnapshot).filter(block => !isContent(block) && isBlockVisible(block, response.answers)).map(block => <div key={block.id}>
         <dt>{block.label}</dt><dd><FullAnswer block={block} value={response.answers[block.id]} /></dd>

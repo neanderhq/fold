@@ -46,6 +46,11 @@ that address, so visitors get the picture only once it is published; until then,
 and for every other logo of the form, only the owner does. A copied form gets a
 copy. Pictures nobody uses are removed a day later, at the next upload.
 
+While a page, a list or an opened response loads, the product's logo stands in
+the middle of it with a slow heartbeat (`components/house/loader.tsx`). A public
+form shows its own logo there and falls back to the product's. Waits under 140 ms
+show nothing, and reduced motion keeps the logo still.
+
 Logos set earlier as an **HTTPS address** keep working and can be replaced or
 removed; the API still accepts them. Credential-bearing URLs, other schemes and
 custom ports are rejected; the URL is at most 2,048 characters. The browser loads

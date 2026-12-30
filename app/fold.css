@@ -26,6 +26,23 @@ body { overflow-wrap: break-word; }
 [data-auth-page][data-auth-window] { display: block; min-height: 0; padding: 0; background: none; --auth-card: var(--card); }
 [data-auth-window] [data-auth-card] { padding: 0; border: 0; background: none; box-shadow: none; }
 
+/* A page or list that loads: the logo in the middle of its room. loader.css has the heartbeat. */
+[data-heart] { --heart-color: var(--product-mark); }
+.dark [data-heart] { --heart-color: #a3a3a3; }
+.fold-form-surface [data-heart] { --heart-color: var(--primary); }
+.fold-loading { display: grid; place-items: center; min-height: max(240px, 100dvh - 400px); }
+.fold-loading:has(> h1) { min-height: calc(100dvh - 160px); }
+@media (max-width: 767px) { .fold-loading { min-height: max(240px, 100dvh - 520px); } .fold-loading:has(> h1) { min-height: calc(100dvh - 200px); } }
+.fold-loading[data-size="small"] { min-height: 240px; }
+.fold-heart-mark { display: grid; width: 100%; height: 100%; place-items: center; background: var(--product-mark); color: #fff; }
+.fold-heart-mark svg { width: 58%; height: 58%; }
+.fold-heart-logo { display: grid; width: 100%; height: 100%; place-items: center; background: #fff; box-shadow: inset 0 0 0 1px var(--border); border-radius: 50%; }
+.fold-heart-logo img { width: 68%; height: 68%; object-fit: contain; }
+.fold-public > [data-app-loader] { background: none; }
+.fold-public.fold-form-surface:has(> [data-app-loader]) { padding: 0; }
+/* Fast pages show nothing, also when motion is off. */
+@media (prefers-reduced-motion: reduce) { :is([data-app-loader], [data-page-loader]) { animation: ui-fade-in 1ms 140ms backwards; } }
+
 /* Lists */
 [data-press-row] { cursor: pointer; }
 .fold-name-cell { display: grid; max-width: 440px; min-width: 0; }

@@ -176,6 +176,22 @@ let browser;
     await page.setViewportSize({ width: 375, height: 900 }); await page.goto('/'); await page.getByRole('button', { name: 'New form', exact: true }).click(); await capture(page, 'starter-picker-mobile');
     await page.getByRole('button', { name: 'Close', exact: true }).click(); await page.goto(`/forms/${id}`); await page.getByLabel('Form title', { exact: true }).waitFor(); await capture(page, 'editor-mobile');
     await page.getByRole('group', { name: 'Builder view', exact: true }).getByRole('link', { name: 'Settings', exact: true }).click(); await capture(page, 'settings-mobile');
+    // Slow answers: one logo with a heartbeat, no scroll bars, still when motion is off, and never without an end.
+    const slow = /\/api\/(public\/)?forms(\/[^/]+)?(\/responses[^/]*)?(\?.*)?$/;
+    const release = [];
+    const hold = route => new Promise(resolve => release.push(() => resolve(route.continue().catch(() => {}))));
+    const letGo = () => { while (release.length) release.pop()(); };
+    for (const [tab, address, done] of [[page, '/', '[data-table-frame]'], [page, `/forms/${id}`, '#title'], [page, `/forms/${id}/responses`, '[data-table-frame]'], [publicPage, `/f/${id}`, 'form']]) for (const motion of ['no-preference', 'reduce']) {
+      await tab.emulateMedia({ reducedMotion: motion }); await tab.setViewportSize({ width: 375, height: 812 }); await tab.route(slow, hold); await tab.goto(address);
+      const heart = tab.locator('[data-heart]'); await heart.waitFor();
+      assert.equal(await heart.count(), 1, `${address}: one loader`); assert.equal(await tab.locator('[data-loader="shimmer"]').count(), 0);
+      const seen = await tab.evaluate(() => ({ wide: document.documentElement.scrollWidth > innerWidth, moving: document.getAnimations().filter(item => /^heart-/.test(item.animationName)).length }));
+      assert.deepEqual(seen, { wide: false, moving: motion === 'reduce' ? 0 : 3 }, address);
+      await tab.unroute(slow); letGo(); await tab.locator(done).first().waitFor(); await heart.waitFor({ state: 'detached' });
+    }
+    await publicPage.route(slow, route => route.abort()); await publicPage.goto(`/f/${id}`);
+    await publicPage.getByRole('button', { name: 'Try again', exact: true }).waitFor(); assert.equal(await publicPage.locator('[data-heart]').count(), 0); await publicPage.unroute(slow);
+    passed('Slow pages show one logo loader, without motion when that is asked, and a failed load ends in Try again');
     assert.deepEqual(errors, []);
     passed('Starter picker, editor, presets and public form fit a 375px phone without overflow');
     fs.writeFileSync(`${output}/report.json`, JSON.stringify({ status: 'passed', checks }, null, 2));
