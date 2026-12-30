@@ -108,11 +108,9 @@ body:has([role="dialog"] [data-heart]) .fold-loading:not([role="dialog"] *) { vi
 .fold-text-button[data-tone="warning"] { color: #b45309; }
 .dark .fold-text-button[data-tone="warning"] { color: #fbbf24; }
 .fold-toolbar + div:not([class*="fold-"]) { padding-top: 16px; }
-.fold-halves { display: flex; }
-.fold-halves :is(a, button) { flex: 1; }
 .fold-halves[data-place="bar"] { display: none; }
-/* It stays in view, so the other half is never far on a long form. */
-.fold-halves[data-place="pane"] { position: sticky; top: 132px; z-index: 10; margin-bottom: 20px; box-shadow: 0 0 0 16px var(--background); clip-path: inset(-16px 0 -8px); }
+/* It stays in view, so the other half is never far on a long form. The row is as wide as the pane, so questions pass under it; the switch is as wide as its words. */
+.fold-halves-row { position: sticky; top: 132px; z-index: 10; display: flex; margin-bottom: 20px; background: var(--background); box-shadow: 0 0 0 16px var(--background); clip-path: inset(-16px -8px -8px); }
 .fold-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: stretch; min-height: calc(100dvh - 116px); margin: 0 -24px -40px; }
 .fold-edit-pane { min-width: 0; padding: 24px 24px 48px; }
 .fold-editor-intro { margin-bottom: 24px; }
@@ -370,10 +368,10 @@ body:has([role="dialog"] [data-heart]) .fold-loading:not([role="dialog"] *) { vi
   .fold-save-actions { flex: none; gap: 8px; }
   .fold-save-actions > * { min-height: 44px; min-width: 44px; }
   .fold-save-status:not([data-save-state="error"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .fold-halves[data-place="pane"] { display: none; }
+  .fold-halves-row { display: none; }
   .fold-halves[data-place="bar"] { display: flex; margin-top: 12px; }
   .fold-split[data-view="preview"] { margin-top: 12px; }
-  .fold-halves :is(a, button) { min-height: 44px; }
+  .fold-halves :is(a, button) { min-height: 44px; flex: 1; }
   .fold-split { display: block; }
   .fold-split[data-view="edit"] .fold-preview-pane, .fold-split[data-view="preview"] .fold-edit-pane { display: none; }
   .fold-edit-pane { padding: 20px 16px 40px; }
