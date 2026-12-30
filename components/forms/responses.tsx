@@ -4,7 +4,8 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Columns3, Download, Inbox, ListFilter, Trash2 } from "lucide-react";
 import { api, messageOf } from "@/lib/api-client";
-import { dayAt, exactDate, plural, shortDate } from "@/lib/dates";
+import { dayAt, deviceZone, exactDate, plural, shortDate } from "@/lib/dates";
+import { useWorkspace } from "@/components/workspace/shell";
 import { answerWords, isChoice, type Answer } from "@/lib/form-schema";
 import type { ResponseColumn, ResponsePage, SavedResponse } from "@/lib/form-types";
 import { dropKept, patchKept, useApi } from "@/lib/use-api";
@@ -40,7 +41,10 @@ export function personColumn(columns: ResponseColumn[]) {
 const filterNames = ["days", "from", "to", "choice"];
 
 export function Responses() {
-  const { id, form, title, zone } = useForm();
+  const { id, form, title, zone: drawn } = useForm();
+  const { workspace } = useWorkspace();
+  // Nothing here is drawn on the server, so the first request can already use the right days.
+  const zone = typeof window === "undefined" ? drawn : workspace.timeZone ?? deviceZone();
   const params = useSearchParams();
   const view = params.get("view") === "summary" ? "summary" : "responses";
   const page = Math.max(1, Number.parseInt(params.get("page") ?? "1") || 1);
@@ -108,7 +112,7 @@ export function Responses() {
 
   return <>
     <div data-page-heading="" className="fold-page-head">
-      <div><h1>Responses</h1><p>{data ? all ? plural(all, "response") : "No responses yet" : "Loading…"}</p></div>
+      <div><h1>Responses</h1><p>Everything people sent with this form.</p></div>
       <Button data-action="secondary" variant="outline" disabled={!all} onClick={() => setExporting(true)}><Download aria-hidden="true" />Export CSV</Button>
     </div>
     <Tabs value={view} onValueChange={value => go(next => { if (value === "summary") next.set("view", value); else next.delete("view"); })} className="gap-4">

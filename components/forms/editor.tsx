@@ -47,7 +47,7 @@ export function Editor() {
   latestDraft.current = draft;
   if (complete) lastComplete.current = complete;
   const shown = complete ?? lastComplete.current ?? form?.draft ?? null;
-  if (!form || !draft) return loadError ? <LoadProblem /> : <Loading />;
+  if (!form || !draft) return loadError ? <LoadProblem /> : <Loading title="Edit form" />;
   const blocks = blocksOf(draft), shownBlocks = shown ? blocksOf(shown) : [];
 
   function edit(next: FormSchema) { updateDraft(next); setPreviewSuccess(false); setPreviewNotice(""); setError(""); }
@@ -110,7 +110,7 @@ export function Editor() {
             onDragOver={() => { if (!dragged || dragged === block.id) return false; setDropTarget(block.id); return true; }}
             onDrop={() => { const from = blocks.findIndex(item => item.id === dragged); if (from >= 0 && from !== index) move(from, index); setDragged(null); setDropTarget(null); }} />)}
           {issues.filter(issue => !issue.blockId && !issue.field).map(issue => <p key={issue.message} role="status" className="fold-issue">{issue.message}</p>)}
-          <Button className="fold-add-block" variant="outline" disabled={blocks.length >= 50} onClick={() => setPicker(true)}><Plus aria-hidden="true" />Add question</Button>
+          <Button data-action="secondary" className="fold-add-block" variant="outline" disabled={blocks.length >= 50} onClick={() => setPicker(true)}><Plus aria-hidden="true" />Add question</Button>
           {blocks.length >= 50 && <p className="text-sm text-muted-foreground">A form holds up to 50 questions and texts.</p>}
         </div>
       </section>

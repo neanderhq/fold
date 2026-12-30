@@ -262,8 +262,12 @@ body { overflow-wrap: break-word; }
 .fold-choice:has(:disabled) { opacity: .6; cursor: default; }
 .fold-rating { display: flex; flex-wrap: wrap; gap: 2px; }
 .fold-rating .fold-rating-star { display: grid; place-items: center; width: 44px; height: 44px; aspect-ratio: auto; border: 0; border-radius: 7px; box-shadow: none; color: var(--muted-foreground); }
+/* The preview sits in the dark workspace but stays a light page. */
+.fold-form-surface .fold-rating .fold-rating-star[data-state="unchecked"]:not(:hover) { background: none; }
+.fold-form-surface :is([data-slot="checkbox"], [data-slot="radio-group-item"]:not(.fold-rating-star))[data-state="unchecked"], .fold-form-surface :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]) { background: var(--form-paper, var(--card)); }
 .fold-rating-star svg { width: 30px; height: 30px; stroke-width: 1.6; }
-.fold-rating-star[data-filled="true"] { color: var(--primary); }
+.fold-rating-star[data-slot="radio-group-item"][data-state="checked"] { background: none; border: 0; }
+.fold-rating-star[data-slot="radio-group-item"][data-filled="true"] { color: var(--primary); }
 .fold-rating-star[data-filled="true"] svg { fill: currentColor; }
 .fold-rating-star:hover { background: var(--form-selected); }
 .fold-field-error { color: var(--destructive); font-size: 14px; line-height: 1.5; }
@@ -278,10 +282,11 @@ body { overflow-wrap: break-word; }
   .fold-toolbar { margin: 0 -16px; padding-inline: 16px; }
   .fold-form-tabs[data-place="header"] { display: none; }
   .fold-form-tabs[data-place="page"] { display: flex; margin-bottom: 16px; }
-  .fold-form-tabs a { min-height: 38px; flex: 1; }
+  .fold-form-tabs a { min-height: 44px; flex: 1; }
   .fold-split { margin: 0 -16px -32px; }
 }
 @media (max-width: 767px) {
+  [data-page-heading] [data-slot="button"], .fold-settings-page [data-slot="input"], .fold-edit-pane [data-slot="select-trigger"], .fold-edit-pane [data-slot="textarea"] { min-height: 44px; }
   .fold-toolbar { position: static; flex-wrap: wrap; padding-top: 0; }
   .fold-save-actions { width: 100%; }
   .fold-save-actions > * { min-height: 44px; }
@@ -297,7 +302,7 @@ body { overflow-wrap: break-word; }
   .fold-public { padding: 0 16px 32px; }
   .fold-public-header { margin-inline: -16px; padding-inline: 16px; }
   .fold-public-sheet { padding: 24px 16px; }
-  .fold-question-heading { gap: 3px; align-items: stretch; }
+  .fold-question-heading { gap: 3px; }
   .fold-question-heading .fold-drag-handle, .fold-question-heading .fold-question-row { width: 44px; min-height: 44px; }
   .fold-question-heading .fold-question-row { gap: 2px; }
   .fold-question-heading .fold-question-row > svg:first-child { display: none; }
@@ -305,8 +310,11 @@ body { overflow-wrap: break-word; }
   .fold-issue { padding-left: 50px; }
   .fold-starter-grid, .fold-versions { grid-template-columns: minmax(0, 1fr); }
   .fold-starter { padding: 14px; }
+  .fold-response-tools [data-slot="tabs-list"] { height: 44px; }
   .fold-toast button { min-width: 44px; min-height: 44px; }
   .fold-name-cell { max-width: 260px; }
+  [data-select-all] { position: relative; }
+  [data-select-all]::after { content: ""; position: absolute; inset: -14px; }
   .fold-pager [data-slot="button"] { width: 44px; height: 44px; }
   .fold-appearance-option { padding: 7px; }
   :is(.fold-public, .fold-preview-sheet) [data-slot="button"] { min-height: 44px; }

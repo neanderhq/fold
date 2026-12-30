@@ -10,7 +10,11 @@ import "./fold.css";
 import type { ReactNode } from "react";
 import { themeScript } from "@/components/house/theme";
 
-export const metadata = { title: { default: "Neander Form Builder", template: "%s · Neander Form Builder" }, description: "Build forms, share them and keep every response in one place." };
+export const metadata = { title: { default: "Neander Form Builder", template: "%s · Neander Form Builder" }, description: "Build forms, share them and keep every response in one place.",
+  icons: {
+    icon: [{ url: "/product-mark.svg", type: "image/svg+xml", sizes: "any" }, ...[16, 32, 48].map(size => ({ url: `/product-mark-${size}.png`, type: "image/png", sizes: `${size}x${size}` }))],
+    apple: { url: "/product-mark-180.png", type: "image/png", sizes: "180x180" },
+  } };
 
 export default function Layout({ children }: { children: ReactNode }) {
   return <html lang="en" suppressHydrationWarning>

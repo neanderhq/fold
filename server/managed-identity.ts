@@ -45,7 +45,7 @@ export async function identityRequest(action: "signUp" | "signInWithPassword" | 
       throw new HttpError(409, "An account already exists. Log in instead.");
     }
     if (action === "signUp") throw new HttpError(503, "Managed account setup could not complete. Try again shortly.");
-    throw new HttpError(401, "Email or password is incorrect.");
+    throw new HttpError(401, "Email or password is incorrect. Check both and try again.");
   }
   return body;
 }

@@ -38,10 +38,10 @@ export function ResponseAlerts({ id }: { id: string }) {
     setWanted(null); setBusy(false);
   }
   const alert = data?.alert, on = wanted ?? alert?.enabled ?? false;
-  const recent = data?.recent.filter(row => row.kind === "alert") ?? [];
+  const recent = data?.recent.filter(row => row.kind === "alert").slice(0, 5) ?? [];
   return <>
     <SettingRow id="alerts" label="Email me new responses" control="switch" error={error || loadError?.message} status={wanted === null && alert ? alert.enabled ? "Alerts are on." : "Alerts are off." : ""}
-      help={alert && !alert.configured ? "Email is not available right now. Try again later." : `Sent to ${alert?.address ?? "your address"}, with a link to the response and without the answers. After 20 in one hour the rest arrive without an email.`}>
+      help={alert && !alert.configured ? "Email is not available right now. Try again later." : `Sent to ${alert?.address ?? "your address"}, with a link to the response and without the answers. After 20 emails in one hour, one last email says that more are coming in.`}>
       {alert ? <Switch id="alerts" checked={on} aria-describedby="alerts-help" disabled={busy || (!alert.configured && !on)} onCheckedChange={next => { setWanted(next); void perform({ action: next ? "alert-start" : "alert-disable" }); }} /> : !loadError && <Skeleton className="h-5 w-9 rounded-full" />}
     </SettingRow>
     {recent.length > 0 && <div className="fold-recent"><Disclosure title="Recent emails">

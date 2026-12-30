@@ -16,7 +16,9 @@ const connection = "No connection. Check your internet and try again.";
 export function SignInPage() {
   const router = useRouter();
   const [register, setRegister] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // The page can be typed in before it can sign anyone in.
+  const [busy, setBusy] = useState(false), [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const [error, setError] = useState("");
   useEffect(() => { document.title = `${register ? "Create account" : "Sign in"} · Neander Form Builder`; }, [register]);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -40,7 +42,7 @@ export function SignInPage() {
         {register ? <p data-auth-hint="">At least 10 characters.</p> : <button type="button" data-auth-link="" disabled={busy} onClick={() => router.push("/forgot-password")}>Forgot password?</button>}
       </PasswordField>
       {error && <AuthMessage>{error}</AuthMessage>}
-      <button type="submit" data-action="primary" disabled={busy} aria-busy={busy}>{busy ? "Please wait…" : register ? "Create account" : "Sign in"}</button>
+      <button type="submit" data-action="primary" disabled={busy || !ready} aria-busy={busy}>{busy ? "Please wait…" : register ? "Create account" : "Sign in"}</button>
     </form>
   </AuthFrame>;
 }

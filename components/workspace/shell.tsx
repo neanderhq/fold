@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Archive, FileText, Files } from "lucide-react";
@@ -12,6 +12,7 @@ import { AppShell } from "@/components/house/app-shell";
 import { PageEnter, SlideMark } from "@/components/house/motion";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { usePanelFold } from "./panel-fold";
 import { SignInForm } from "./sign-in";
 import { Toaster, toast } from "./toast";
 
@@ -34,8 +35,12 @@ export function useWorkspace() {
   return value;
 }
 
+/** The pages hold no data of their own, so they are fetched ahead and a click never waits for the server. */
+function ReadyLink(props: ComponentProps<typeof Link>) { return <Link prefetch {...props} />; }
+
 export function WorkspaceShell({ view, children }: { view: WorkspaceView; children: ReactNode }) {
   const path = usePathname();
+  usePanelFold(/^\/forms\/[^/]+$/.test(path));
   const [user, changeUser] = useState(view.user);
   const [workspace, changeWorkspace] = useState(view.workspace);
   const [counts, setCounts] = useState(view.counts);
@@ -95,7 +100,7 @@ export function WorkspaceShell({ view, children }: { view: WorkspaceView; childr
       current={inForm ? list.href : path}
       crumbs={crumbs}
       headerEnd={inForm ? <FormTabs id={path.split("/")[2]} path={path} place="header" /> : undefined}
-      link={Link}
+      link={ReadyLink}
     >
       {inForm && <FormTabs id={path.split("/")[2]} path={path} place="page" />}
       <PageEnter page={page}>{children}</PageEnter>
@@ -132,6 +137,6 @@ function FormTabs({ id, path, place }: { id: string; path: string; place: "heade
   const tabs = [{ label: "Edit", href: `/forms/${id}` }, { label: "Responses", href: `/forms/${id}/responses` }, { label: "Settings", href: `/forms/${id}/settings` }];
   return <nav aria-label="Form" data-slide-track="" data-place={place} className="fold-form-tabs">
     <SlideMark className="rounded-md bg-[var(--segment-active)] shadow-sm" />
-    {tabs.map(tab => <Link key={tab.href} href={tab.href} aria-current={path === tab.href ? "page" : undefined}>{tab.label}</Link>)}
+    {tabs.map(tab => <ReadyLink key={tab.href} href={tab.href} aria-current={path === tab.href ? "page" : undefined}>{tab.label}</ReadyLink>)}
   </nav>;
 }

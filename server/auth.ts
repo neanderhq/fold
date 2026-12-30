@@ -63,7 +63,7 @@ export async function authenticate(email: string, password: string, name: string
   if (migrating) {
     const [credential] = await db.select({ password: account.password }).from(account)
       .where(and(eq(account.userId, prior.id), eq(account.providerId, "credential")));
-    if (!credential?.password || !await verifyPassword({ hash: credential.password, password })) throw new HttpError(401, "Email or password is incorrect.");
+    if (!credential?.password || !await verifyPassword({ hash: credential.password, password })) throw new HttpError(401, "Email or password is incorrect. Check both and try again.");
   }
   const credentials = { email, password, returnSecureToken: true };
   let tokens;

@@ -91,7 +91,7 @@ export function FormsList({ archived }: { archived: boolean }) {
         <div data-table-frame="" role="region" tabIndex={0} aria-label={archived ? "Archived forms" : "Active forms"} aria-busy={waiting} className="overflow-x-auto">
           <Table>
             <TableHeader><TableRow>
-              <TableHead data-list-count="" className="min-w-56 whitespace-nowrap tabular-nums">{data ? plural(total, "form") : "Forms"}</TableHead>
+              <TableHead data-list-count="" className="min-w-56 whitespace-nowrap tabular-nums">{data ? plural(total, "form") : <Skeleton data-loader="shimmer" className="h-4 w-16" />}</TableHead>
               {!archived && <TableHead>Status</TableHead>}
               <TableHead className="text-right">Responses</TableHead>
               <TableHead>Last edited</TableHead>

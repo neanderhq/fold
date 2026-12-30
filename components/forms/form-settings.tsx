@@ -14,7 +14,7 @@ import { Loading } from "./shared";
 export function FormSettings() {
   const { id, form, draft, loadError, updateDraft, busy } = useForm();
   const router = useRouter();
-  if (!form || !draft) return loadError ? <LoadProblem /> : <Loading />;
+  if (!form || !draft) return loadError ? <LoadProblem /> : <Loading title="Form settings" />;
   const edit = (change: Partial<FormSchema>) => updateDraft({ ...draft, ...change });
   const badLogo = !safeLogo(draft.logoUrl ?? "");
   return <div className="fold-builder">

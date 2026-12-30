@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { usePathname } from "next/navigation";
 import { api, messageOf } from "@/lib/api-client";
 import { exactDate } from "@/lib/dates";
 import { blocksOf, draftIssues, type FormBlock, type FormSchema } from "@/lib/form-schema";
@@ -64,7 +63,6 @@ export function useForm() {
 /** Holds the open form for its three tabs, so switching between them never interrupts what someone is typing. */
 export function FormProvider({ id, children }: { id: string; children: ReactNode }) {
   const value = useOpenForm(id);
-  usePanelFolded(usePathname() === `/forms/${id}`);
   const { conflict, draft, settle, zone } = value;
   return <Context.Provider value={value}>
     {children}
@@ -90,34 +88,6 @@ export function FormProvider({ id, children }: { id: string; children: ReactNode
 function Version({ name, schema }: { name: string; schema: FormSchema }) {
   const blocks = blocksOf(schema);
   return <div><dt>{name}</dt><dd>{schema.title || "Untitled form"}</dd><dd>{blocks.length} {blocks.length === 1 ? "question" : "questions"}{blocks[0] ? `: ${blocks.slice(0, 3).map(block => block.label || "Untitled question").join(", ")}${blocks.length > 3 ? "…" : ""}` : ""}</dd></div>;
-}
-
-// The editor needs the width, so the side panel folds while it is open and returns afterwards.
-// Someone who opens it there keeps it open there.
-const memory = { left: "fold-panel-was-open", open: "fold-editor-panel-open" };
-function usePanelFolded(editing: boolean) {
-  useEffect(() => {
-    if (!editing || !window.matchMedia("(min-width: 901px)").matches) return;
-    const toggle = () => document.querySelector<HTMLButtonElement>('#app-sidebar [data-ui="rail-toggle"]');
-    const isOpen = () => toggle()?.getAttribute("aria-expanded") === "true";
-    let own = false;
-    const press = () => { own = true; toggle()?.click(); own = false; };
-    try {
-      if (isOpen() && localStorage.getItem(memory.open) !== "true") { localStorage.setItem(memory.left, "true"); press(); }
-    } catch { return; }
-    const pressed = (event: MouseEvent) => {
-      if (own || !(event.target as Element).closest?.('#app-sidebar [data-ui="rail-toggle"]')) return;
-      try { localStorage.setItem(memory.open, String(!isOpen())); } catch { /* Not remembered. */ }
-    };
-    document.addEventListener("click", pressed, true);
-    return () => {
-      document.removeEventListener("click", pressed, true);
-      try {
-        if (localStorage.getItem(memory.left) === "true" && !isOpen()) press();
-        localStorage.removeItem(memory.left);
-      } catch { /* Not remembered. */ }
-    };
-  }, [editing]);
 }
 
 export function LoadProblem() {
